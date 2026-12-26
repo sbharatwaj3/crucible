@@ -58,6 +58,7 @@ class BuildRequest:
     timeout_seconds: int = 1200  # per turn of a model
     auto_ship: bool = False
     mock: bool = False
+    reports: Path | None = None  # normally with the debates
 
 
 class Build(BaseModel):

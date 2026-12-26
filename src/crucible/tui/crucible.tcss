@@ -92,7 +92,7 @@ RevealScreen.settled #shelf { display: block; }
 
 /* Asking */
 AskScreen #keys, HomeScreen #keys, GuideScreen #keys, PastScreen #keys, ModelsScreen #keys, HelpScreen #keys { padding: 0 4 !important; text-align: left; }
-AskScreen.-wide #keys, AskScreen.-wide #go, HomeScreen.-wide #keys { padding: 0 20 !important; }
+AskScreen.-wide #keys, AskScreen.-wide #go { padding: 0 20 !important; }
 #trail { height: 3; }
 #steps { height: 1fr; }
 .step { padding: 0 4; height: 1fr; scrollbar-size-vertical: 1; }
@@ -141,3 +141,14 @@ LaunchGateScreen.-narrow #whisper, FloorScreen.-narrow #whisper { margin: 0 1 1 
 .field > Input > .input--placeholder { color: $dim; }
 OrderScreen #keys { padding: 0 4 !important; text-align: left; }
 OrderScreen.-wide #keys, OrderScreen.-wide #go { padding: 0 20 !important; }
+
+/* Where everything goes */
+FolderScreen { align: center middle; }
+#where { padding: 1 4 0 4; width: 100%; max-width: 108; height: auto; }
+FolderScreen #keys { text-align: center !important; }
+#where .hint { margin-bottom: 1; }
+#path { background: $raised; color: $foreground; border: none; padding: 0 1; }
+#path:focus { background-tint: $primary 14%; }
+#verdict { color: $dim; margin: 0 0 1 1; }
+#verdict.wrong { color: $error; text-style: bold; }
+#tree { height: auto; min-height: 5; max-height: 12; margin-bottom: 1; }

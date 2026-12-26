@@ -44,7 +44,7 @@ async def test_full_mock_tournament_then_identical_replay(mode, tmp_path):
     assert ("tribunal_ruling" in kinds) == (mode is ArenaMode.TRIBUNAL)
     assert kinds[-1] == "run_completed" and "run_error" not in kinds
 
-    folder = tmp_path / "crucible_runs"
+    folder = tmp_path / "crucible_runs" / "Debate results"
     files = {p.name for p in next(folder.iterdir()).iterdir()}
     assert files == {"CHAMPION_BLUEPRINT.md", "BUILD_PROMPT.md", "GRAVEYARD.md", "TRANSCRIPT.json"}
 
@@ -118,7 +118,7 @@ def test_a_failure_line_names_the_model_once():
 
 async def test_files_for_people_never_mention_attack_numbers(tmp_path):
     await collect(runtime.build_session(IdeationBrief(topic="t", mode="tribunal"), mock=True, speed=0))
-    folder = next((tmp_path / "crucible_runs").iterdir())
+    folder = next((tmp_path / "crucible_runs" / "Debate results").iterdir())
     for name in ("CHAMPION_BLUEPRINT.md", "GRAVEYARD.md"):
         text = (folder / name).read_text(encoding="utf-8")
         assert not re.search(r"\bA\d+:", text), name

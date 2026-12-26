@@ -24,7 +24,9 @@
 - `AgentId` is a SEAT, not a brand: `claude-2` is Claude's second seat. Loop over `FAMILIES` when you mean the three brands and over `state.agents` / `engine.agents` when you mean who is playing. Never assume three seats or six ideas.
 - The winner is told twice: `ChampionBlueprint.plain` is for the person who asked, written by a model that did NOT write the plan, in everyday words; everything else in the blueprint is for whoever builds it and is never simplified. The page opens with the first, and copying the full spec never mixes the two.
 - Older runs have no `plain`; `Desk.explain` adds it on request. A debate never fails because nobody could explain it.
-- Demos are recorded but never listed under past debates.
+- Demos are recorded but never listed under past debates, and leave nothing in the user's folder.
+- Everything we make goes into the one folder the user chose (`settings.folder()`): each program in a folder of its own directly in it, debates in `Debate results`. Never invent another place, and never move what is already somewhere.
+- The home screen shows instead of describing: every entry of `MENU` has a picture in `tui/showcase.py`. Its disk reads happen once a visit (`HomeScreen.look`), never in a frame.
 - Text and picture never share a cell: `test_plain_words.py` checks the search round and the Colosseum in low windows.
 - The pictures in the README come from `scripts/film.py` (`uv run --with pillow`), never from hand-made mockups.
 - `brief_read` is one model's reading of the prompt, for the viewer only. It never enters another prompt.

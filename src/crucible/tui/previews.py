@@ -96,10 +96,10 @@ def draw_preview(c: Canvas, x: int, y: int, w: int, h: int, mode: ArenaMode, now
         c.paste(tile, row, 0, w, x, y + row)
 
 
-def draw_wordmark(c: Canvas, x: int, y: int, mode: ArenaMode, now: float) -> int:
+def draw_wordmark(c: Canvas, x: int, y: int, mode: ArenaMode, now: float, scale: int = 1) -> int:
     """The name of the program with the melt showing through its letters. Returns its width."""
-    width = banner_width("CRUCIBLE", BIG)
-    pool = Canvas(width + 12, 6)
+    width = banner_width("CRUCIBLE", BIG, scale)
+    pool = Canvas(width + 12, 2 + 4 * scale)
     pool.clear(THEMES[mode].bg)
     draw_melt(pool, 0, 0, pool.w, pool.h, now, THEMES[mode].text, _burners(mode, 1.1))
 
@@ -107,5 +107,5 @@ def draw_wordmark(c: Canvas, x: int, y: int, mode: ArenaMode, now: float) -> int
         i = ((py + 2) >> 1) * pool.w + px + 6
         return pool.bg[i] if (py + 2) & 1 else pool.fg[i]
 
-    draw_banner(c, x, y * 2, "CRUCIBLE", through, BIG)
+    draw_banner(c, x, y * 2, "CRUCIBLE", through, BIG, scale)
     return width

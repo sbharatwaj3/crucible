@@ -18,7 +18,9 @@ from pathlib import Path
 import capture_views as views
 from PIL import Image, ImageDraw, ImageFont
 
-from crucible.contracts import ArenaEvent, ArenaMode
+from crucible import settings
+from crucible.contracts import FAMILIES, ArenaEvent, ArenaMode
+from crucible.desk import Desk
 from crucible.tui import WarRoomApp
 
 FPS = 10
@@ -198,6 +200,20 @@ async def film(events, mode, kind, nth, after, seconds, speed, keys, size, expla
     return frames
 
 
+async def home() -> Image.Image:
+    """The home screen of somebody who has chosen a folder and has all three models."""
+    settings.save(settings.Settings(folder="~/Projects/War Room - projects", seen_home=True))
+    desk, clock = Desk(), views.Clock()
+    desk.installed = lambda: list(FAMILIES)
+    app = WarRoomApp(desk=desk, clock=clock)
+    async with app.run_test(size=(176, 50)) as pilot:
+        await pilot.pause()
+        clock.t += 10.2
+        app.tick()
+        await pilot.pause()
+        return picture(app, STILL)
+
+
 def _record(what: tuple[ArenaMode, str], keep: Path | None):
     tape = keep / f"{what[0].value}-{what[1]}.jsonl" if keep else None
     if tape and tape.exists():
@@ -222,8 +238,8 @@ def main() -> None:
     args.add_argument("--only", help="names with commas; `stills` for all of them")
     opts = args.parse_args()
     opts.out.mkdir(parents=True, exist_ok=True)
-    chosen = set(opts.only.split(",")) if opts.only else {*FILMS, *STILLS}
-    chosen |= set(STILLS) if "stills" in chosen else set()
+    chosen = set(opts.only.split(",")) if opts.only else {*FILMS, *STILLS, "home"}
+    chosen |= {*STILLS, "home"} if "stills" in chosen else set()
     jobs, needed = [], set()
     for name in chosen & set(FILMS):
         for n, (mode, story, *how) in enumerate(FILMS[name]):
@@ -241,6 +257,9 @@ def main() -> None:
     for name in sorted(chosen & set(STILLS)):
         frame = next(frames[0] for who, _, frames in shot if who == name)
         frame.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(opts.out / f"{name}.png", optimize=True)
+    if "home" in chosen:
+        os.environ["CRUCIBLE_DB"] = str(Path(tempfile.mkdtemp()) / "home.db")
+        asyncio.run(home()).quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(opts.out / "home.png", optimize=True)
     for name in chosen & set(FILMS):
         frames = [f for who, _, scene in sorted(shot, key=lambda s: s[:2]) if who == name for f in scene]
         save(frames, opts.out / name)

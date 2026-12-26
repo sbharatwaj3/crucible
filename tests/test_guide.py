@@ -138,8 +138,9 @@ async def test_home_offers_everything_and_sends_a_newcomer_to_the_demo(size):
         app.tick()
         await pilot.pause()
         text = seen(app)
-        for words in ("Ask a question", "Watch the demo", "How it works", "My models", "Past debates", "not installed"):
+        for words in ("Ask a question", "Watch the demo", "How it works", "My models", "Past debates", "My folder"):
             assert words in text, words
+        assert "not installed" in text or "missing" in text
         assert app.screen.home.chosen == 1 and settings.load().seen_home
     app, _ = office()
     async with app.run_test() as pilot:

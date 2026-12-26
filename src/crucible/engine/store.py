@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from crucible import settings
 from crucible.contracts import AgentId, ArenaEvent, ArenaMode, IdeationBrief, PlainSummary
 
 from .exports import RunResult, slugify, write_files
@@ -220,8 +221,7 @@ class Store:
 
 
 def default_runs_dir() -> Path:
-    """One place, whatever folder the command was typed in."""
-    return Path(os.environ.get("CRUCIBLE_RUNS") or Path.home() / "warroom")
+    return settings.folder() / settings.RESULTS
 
 
 def export_run(store: Store, run_id: str, folder: Path | None = None) -> Path:

@@ -27,6 +27,7 @@ from .build_state import BuildState
 from .debrief_screen import DebriefScreen
 from .factory_canvas import Floor
 from .floor import FloorScreen
+from .folder import FolderScreen
 from .home import HomeScreen
 from .launch_gate import LaunchGateScreen
 from .order import OrderScreen
@@ -107,6 +108,7 @@ class WarRoomApp(App):
         self._stop: asyncio.Task | None = None
         self._reel_run: Worker | None = None
         self._debriefed = False  # the result has been opened by itself once
+        self._where_seen = False  # the question for a folder is put once a visit
 
     # --- what the screens ask ---------------------------------------------------------------------
 
@@ -154,8 +156,17 @@ class WarRoomApp(App):
         self.push_screen(HomeScreen())
         if self.opening == "ask":
             self.push_screen(AskScreen())
+            self.ask_where()
         elif self.opening == "demo":
             self.play_demo()
+        else:
+            self.ask_where()
+
+    def ask_where(self) -> None:
+        """Somebody new says where everything goes before anything is made. The demo makes nothing that is kept."""
+        if not self._where_seen and not self.desk.asked():
+            self._where_seen = True
+            self.push_screen(FolderScreen())
 
     def look_for_models(self) -> None:
         self.ready = self.desk.installed()
@@ -163,10 +174,12 @@ class WarRoomApp(App):
     def ask(self) -> None:
         self.look_for_models()
         self.push_screen(AskScreen())
+        self.ask_where()
 
     def order(self) -> None:
         self.look_for_models()
         self.push_screen(OrderScreen())
+        self.ask_where()
 
     def leave_ask(self) -> None:
         self.pop_screen()
@@ -414,7 +427,7 @@ class WarRoomApp(App):
         self.mode = mode
         self.theme = mode.value
         for screen in self.screen_stack:
-            if restage := getattr(screen, "restage", None):
+            if screen.is_mounted and (restage := getattr(screen, "restage", None)):  # a new one dresses itself
                 restage()
 
     def next_mode(self) -> None:

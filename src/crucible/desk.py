@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from .contracts import (
 )
 from .engine.explain import explain
 from .engine.replay import ReplaySession
-from .engine.store import RunSummary, Store, default_runs_dir, export_run
+from .engine.store import RunSummary, Store, export_run
 from .foundry.checkpoints import Checkpoints
 from .foundry.scheduler import BuildRequest
 from .prompts import TemplateCompiler
@@ -60,11 +61,31 @@ class Desk:
         return runtime.build_ship(brief, parent=self.builds(), picks=picks) if build else runtime.build_session(brief, picks=picks)
 
     def demo(self, mode: ArenaMode, gate: asyncio.Event) -> RunSession:
-        return runtime.build_session(runtime.demo_brief(mode), mock=True, gate=gate)
+        away = Path(tempfile.mkdtemp(prefix="crucible-demo-"))  # nobody keeps a demo
+        return runtime.build_session(runtime.demo_brief(mode), mock=True, gate=gate, runs_dir=away)
 
     def builds(self) -> Path:
-        """Where new programs go when nobody said otherwise."""
-        return default_runs_dir() / "builds"
+        """Where new programs go when nobody said otherwise: a folder of its own for each, in here."""
+        return settings.folder()
+
+    def programs(self, folder: Path | None = None) -> list[str]:
+        """The names of what has been built, newest first."""
+        try:
+            there = [p for p in (folder or self.builds()).iterdir() if p.is_dir() and (p / ".git").exists()]
+            return [p.name for p in sorted(there, key=lambda p: p.stat().st_mtime, reverse=True)]
+        except OSError:
+            return []
+
+    def asked(self) -> bool:
+        """Somebody has said where everything should go."""
+        return settings.asked()
+
+    def keep_in(self, words: str) -> Path:
+        """From now on everything goes into this folder. ValueError says why it cannot."""
+        path = settings.usable(words)
+        self.settings.folder = str(path)
+        self.save()
+        return path
 
     def line_up(self) -> list[Pick]:
         """Who took part last time, without those that are gone. ValueError if nobody is left."""

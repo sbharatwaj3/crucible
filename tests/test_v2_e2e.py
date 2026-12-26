@@ -113,7 +113,7 @@ def test_ship_debates_builds_breaks_repairs_and_delivers(tmp_path, monkeypatch):
     assert all(v.reviewer.family is not v.builder.family for v in done.gauntlet_verdicts)  # nobody judges their own work
 
     repo = Path(done.output_repo_path)
-    assert repo == tmp_path / "crucible_builds" / "porch-light"
+    assert repo == tmp_path / "crucible_runs" / "porch-light"  # the one folder, wherever it was typed
     assert_a_working_repo(repo)
     assert list((repo / "tests").glob("test_gauntlet_*.py"))  # the attacks stay as tests
 

@@ -44,7 +44,9 @@ irm https://raw.githubusercontent.com/sbharatwaj3/ai-agent-warroom/main/install.
 uv tool install git+https://github.com/sbharatwaj3/ai-agent-warroom && uv tool update-shell
 ```
 
-Open a new terminal, type **`warroom`** and press **`d`**.
+Open a new terminal and type **`warroom`**. It asks once where to keep everything it makes. Then press **`d`** for the demo.
+
+![The home screen: the menu on the left, and on the right a live picture of what is chosen](docs/images/home.png)
 
 The demo is free, needs no AI account and explains itself step by step. It plays a scripted debate, then really builds the winner: real files,
 real git, real tests.
@@ -180,6 +182,7 @@ warroom feat "Export to CSV"          something new in the project in this folde
 warroom resume                        go on with a build that was stopped
 warroom replay latest --speed 6       watch an old one again
 warroom history                       past debates, and which model wins most
+warroom folder                        where everything it makes is kept; add a path to change it
 warroom doctor --write-check          checks that every model answers and can change files
 ```
 
@@ -241,7 +244,19 @@ In a build they write code, and that code and its tests **run on your computer w
 
 <br>
 
-Into the folder `warroom` in your home folder, and nowhere else:
+Into one folder that you choose. War Room asks the first time you start it, and suggests `War Room - projects` beside the projects you already have:
+
+```
+War Room - projects
+├─ porch-light          every program it builds gets a folder of its own
+├─ bakery-orders
+└─ Debate results       one folder for each debate
+```
+
+To change it later, press `f` on the home screen or type `warroom folder "D:/somewhere/else"`. What was made before stays where it is. If you
+work without a window and never chose, it is `warroom` in your home folder.
+
+Each debate leaves four files:
 
 - `CHAMPION_BLUEPRINT.md`: the winner in plain words, your prompt, and the full spec
 - `BUILD_PROMPT.md`: paste it into any coding assistant

@@ -49,11 +49,12 @@ def build_session(
     mock: bool = False,
     speed: float = 1.0,
     gate: asyncio.Event | None = None,
+    runs_dir: Path | None = None,
 ) -> CrucibleEngine:
     pause = {"reveal_pause": 0} if mock and speed == 0 else {}
     providers = build_providers(mock=mock, speed=speed, picks=picks, gate=gate)
     return CrucibleEngine(
-        brief, providers, TemplateCompiler(), store=Store(), mock=mock, read_brief=True, plain_words=True, **pause
+        brief, providers, TemplateCompiler(), store=Store(), runs_dir=runs_dir, mock=mock, read_brief=True, plain_words=True, **pause
     )
 
 
@@ -207,9 +208,9 @@ def build_ship(
 
 def demo_build(blueprint: ChampionBlueprint, mode: ArenaMode) -> FoundryScheduler:
     """The demo builds for real too, in a folder the system throws away."""
-    folder = Path(tempfile.mkdtemp(prefix="crucible-demo-")) / slugify(blueprint.codename)
-    request = BuildRequest(entry_kind=PipelineEntryKind.BUILD, title=blueprint.codename, spec=blueprint_spec(blueprint), repo=folder, mode=mode,
-                           duels=["overlap"], mock=True)  # fmt: skip
+    away = Path(tempfile.mkdtemp(prefix="crucible-demo-"))
+    request = BuildRequest(entry_kind=PipelineEntryKind.BUILD, title=blueprint.codename, spec=blueprint_spec(blueprint), repo=away / slugify(blueprint.codename), mode=mode,
+                           duels=["overlap"], mock=True, reports=away)  # fmt: skip
     return build_foundry(request, speed=1.6)  # git and the tests take their own time on top
 
 

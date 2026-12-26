@@ -10,14 +10,19 @@ from textual.binding import Binding
 from textual.widgets import Static
 
 from crucible.contracts import FAMILIES, AgentId, AgentVisualState, ArenaMode, RunSession
+from crucible.engine.store import RunSummary
+from crucible.providers.catalog import model_label
 
 from .arena_canvas import BOLD, Canvas, CanvasView, mix
 from .factory_canvas import Floor
 from .floor import FLOORS
 from .floor_sample import LOOP, sample
+from .folder import FolderScreen
 from .icons import WIDTH, draw_emblem
 from .previews import CHARACTER, draw_preview, draw_wordmark
+from .reveal import saved_in
 from .screens import Animated, PageScreen, hexes
+from .showcase import LEAST, Shown, draw_funnel, draw_picture, draw_steps
 from .stages import MODE_NAMES
 from .state import ease
 from .text import fit, wrap
@@ -27,64 +32,124 @@ from .widgets import KeyLine, bar, right
 TAGLINE = "Several AIs argue about your question until one idea is left."
 MENU = (
     ("a", "Ask a question", "Write a prompt, choose who debates it, and watch."),
-    ("d", "Watch the demo", "A few minutes, step by step. Free, and no AI is used."),
-    ("b", "Build something", "From a plan you have, or something new in a project of yours. Built and tested."),
+    ("d", "Watch the demo", "A few minutes, step by step. Free, no AI is used."),
+    ("b", "Build something", "From a plan you have, or in a project of yours."),
     ("w", "How it works", "The whole thing on six short pages."),
-    ("m", "My models", "Which AIs are ready on this computer, and how to add one."),
-    ("p", "Past debates", "Watch an old one again, or go on with a build that was stopped."),
+    ("m", "My models", "Which AIs are ready, and how to add one."),
+    ("p", "Past debates", "Read or watch one again, or go on with a build."),
+    ("f", "My folder", "Where everything it makes is kept."),
 )
 
 
 class HomeView(CanvasView, can_focus=True):
+    """The menu, and beside it (or under it, or not at all) a picture of what is chosen."""
+
     BINDINGS = [
         Binding("up,k", "move(-1)", show=False), Binding("down,j,tab", "move(1)", show=False),
         Binding("enter,space", "open", show=False),
     ]  # fmt: skip
     chosen = 0
-    _rows: tuple[int, int] = (0, 3)  # first row of the menu, rows per entry
+    since = 0.0  # when it was chosen
+    _rows: tuple[int, int, int] = (0, 3, 100)  # first row of the menu, rows per entry, its right edge
 
     def paint(self, c: Canvas) -> None:
-        t = THEMES[self.app.mode]
-        c.clear(t.bg)
-        roomy = c.w >= 130 and c.h >= 36
-        m = 20 if c.w >= 130 else 4
-        y = 2 if roomy else 1
+        c.clear(THEMES[self.app.mode].bg)
+        if c.w >= 156 and c.h >= 35:  # the keys have the last row
+            self._wide(c)
+        else:
+            self._narrow(c)
+
+    def _wide(self, c: Canvas) -> None:
+        """A column on the left, and all the rest for the picture."""
+        m = 4
+        scale = 2 if c.w >= 230 and c.h >= 52 else 1
+        wide = 92 if scale == 2 else 62
+        top, foot = 2, c.h - 1
+        draw_wordmark(c, m, top, self.app.mode, self.app.now, scale)
+        y = top + 4 * scale + 1
+        for line in wrap(TAGLINE, wide, 2):
+            c.text(m, y, line, THEMES[self.app.mode].text, attr=BOLD)
+            y += 1
+        seats = foot - 5
+        self._models(c, m, seats, wide, True)
+        room = seats - y - 2
+        step = min(6, room // len(MENU))
+        self._menu(c, m, y + 1 + (room - step * len(MENU)) // 2, wide, step)
+        x = m + wide + 6
+        self._picture(c, x, top, c.w - m - x, foot - top)
+
+    def _narrow(self, c: Canvas) -> None:
+        """One thing under the other, in the middle of what height there is."""
+        m = 4
+        step = 2 if c.h >= 27 else 1
+        high = 12 + step * len(MENU)
+        below = c.h - high - 2 >= LEAST[1] and c.w - 2 * m >= LEAST[0]
+        y = 1 if below or c.h < high + 2 else (c.h - high) // 2
         draw_wordmark(c, m, y, self.app.mode, self.app.now)
-        y += 6 if roomy else 5
-        c.text(m, y, TAGLINE, t.text, attr=BOLD)
-        y += 3 if roomy else 2
-        size, each = WIDTH[roomy], (c.w - 2 * m) // 3
-        ready = self.app.ready
+        c.text(m, y + 5, TAGLINE, THEMES[self.app.mode].text, attr=BOLD)
+        self._models(c, m, y + 7, c.w - 2 * m, False)
+        self._menu(c, m, y + 11, min(100, c.w - 2 * m), step)
+        if below:
+            self._picture(c, m, y + high, c.w - 2 * m, c.h - y - high - 1)
+
+    def _models(self, c: Canvas, x: int, y: int, w: int, big: bool) -> None:
+        t, ready = THEMES[self.app.mode], self.app.ready
+        big = big and w >= 80
+        size, each = WIDTH[big], w // 3
         for i, family in enumerate(FAMILIES):
-            x, on = m + i * each, family in ready
-            draw_emblem(c, x, y, family, AgentVisualState.IDLE if on else AgentVisualState.ERROR, t, self.app.now, roomy)
-            c.text(x + size + 2, y + (1 if roomy else 0), NAMES[family], t.agents[family][0] if on else t.dim, attr=BOLD)
-            c.text(x + size + 2, y + (2 if roomy else 1), "installed" if on else "not installed", t.text if on else t.dim)
-        y += 8 if roomy else 4
-        step = 3 if roomy else 2
-        self._rows = (y, step)
+            on, left = family in ready, x + i * each
+            draw_emblem(c, left, y, family, AgentVisualState.IDLE if on else AgentVisualState.ERROR, t, self.app.now, big)
+            c.text(left + size + 2, y + big, NAMES[family], t.agents[family][0] if on else t.dim, attr=BOLD)
+            word = "installed" if on else "not installed" if each - size >= 16 else "missing"
+            c.text(left + size + 2, y + 1 + big, word, t.text if on else t.dim)
+
+    def _menu(self, c: Canvas, x: int, y: int, w: int, step: int) -> None:
+        """With enough rows, or in a narrow column, the note goes under the title."""
+        under = step >= 3 or w < 80 and step == 2
+        t = THEMES[self.app.mode]
+        self._rows = (y, step, x + w)
         for i, (key, title, note) in enumerate(MENU):
-            row, here = y + i * step, i == self.chosen
+            top, here = y + i * step, i == self.chosen
+            if key == "f":
+                note = saved_in(str(self.screen.shown.folder), w - 5 if under else w - 23)
+            high = 1 if not under else 4 if step > 3 else 2
             if here:
-                c.fill(m - 2, row, min(100, c.w - 2 * m) + 2, step if roomy else 1, t.raised)
-                for k in range(step if roomy else 1):
-                    c.text(m - 2, row + k, "┃", t.accent)
-            row += 1 if roomy else 0
-            c.text(m, row, key, t.accent, attr=BOLD)
-            c.text(m + 3, row, title, t.accent if here else t.text, attr=BOLD)
-            c.text(m + 22, row, fit(note, c.w - m - 23), t.text if here else t.dim)
+                c.fill(x - 2, top, w + 2, high, t.raised)
+                for k in range(high):
+                    c.text(x - 2, top + k, "┃", t.accent)
+            row = top + (high == 4)
+            c.text(x, row, key, t.accent, attr=BOLD)
+            c.text(x + 3, row, title, t.accent if here else t.text, attr=BOLD)
+            c.text(x + (3 if under else 22), row + under, fit(note, w - (5 if under else 23)), t.text if here else t.dim)
+
+    def _picture(self, c: Canvas, x: int, y: int, w: int, h: int) -> None:
+        now = self.app.now
+        age = max(0.0, now - self.since) if not self.app.still else 4.0
+        draw_picture(c, x, y, w, h, MENU[self.chosen][0], self.screen.shown, now, age)
+
+    def choose(self, number: int) -> None:
+        if number != self.chosen:
+            self.chosen, self.since = number, self.app.now
+        self.redraw()
 
     def action_move(self, by: int) -> None:
-        self.chosen = (self.chosen + by) % len(MENU)
-        self.redraw()
+        self.choose((self.chosen + by) % len(MENU))
 
     def action_open(self) -> None:
         self.screen.open(MENU[self.chosen][0])
 
+    def _at(self, event) -> int | None:
+        first, step, end = self._rows
+        row = event.y - first
+        return row // step if 0 <= row < step * len(MENU) and event.x < end else None
+
+    def on_mouse_move(self, event) -> None:
+        if (number := self._at(event)) is not None and number != self.chosen:
+            self.choose(number)
+
     def on_click(self, event) -> None:
-        first, step = self._rows
-        if 0 <= (row := event.y - first) < step * len(MENU):
-            self.chosen = row // step
+        if (number := self._at(event)) is not None:
+            self.choose(number)
             self.action_open()
 
 
@@ -95,6 +160,7 @@ class HomeScreen(Animated):
     ]
 
     def compose(self):
+        self.look()
         self.home = HomeView(id="home")
         yield self.home
         yield KeyLine(id="keys")
@@ -106,11 +172,24 @@ class HomeScreen(Animated):
             self.home.chosen = [key for key, _, _ in MENU].index("d")
             desk.settings.seen_home = True
             desk.save()
+        self.home.since = self.app.now
         self.home.focus()
 
     def on_screen_resume(self) -> None:
         super().on_screen_resume()
+        self.look()
         self.home.focus()
+
+    def look(self) -> None:
+        """Read what the pictures show. Once a visit is enough, and a frame must never wait for a disk."""
+        desk = self.app.desk
+        models = {f: model_label(desk.settings.models.get(f)) for f in FAMILIES}
+        past = [(run.topic, outcome(run), run.started_at[:10]) for run in desk.past()[:20]]
+        self.shown = Shown(self.app.mode, self.app.ready, models, past, desk.builds(), desk.programs())
+
+    def restage(self) -> None:
+        super().restage()
+        self.shown.mode = self.app.mode
 
     def picture(self) -> CanvasView:
         return self.home
@@ -125,7 +204,7 @@ class HomeScreen(Animated):
         self.open(key)
 
     def open(self, key: str) -> None:
-        self.home.chosen = [k for k, _, _ in MENU].index(key)
+        self.home.choose([k for k, _, _ in MENU].index(key))
         if key == "a":
             self.app.ask()
         elif key == "b":
@@ -133,7 +212,7 @@ class HomeScreen(Animated):
         elif key == "d":
             self.app.play_demo()
         else:
-            self.app.push_screen({"w": GuideScreen, "m": ModelsScreen, "p": PastScreen}[key]())
+            self.app.push_screen({"w": GuideScreen, "m": ModelsScreen, "p": PastScreen, "f": FolderScreen}[key]())
 
 
 # --- how it works -----------------------------------------------------------------------------------
@@ -158,15 +237,8 @@ PAGES = (
     ("While it runs",
      "A real debate takes 10 to 20 minutes and uses the plans you already have: there is nothing to pay here and no key to "
      "paste. You can leave it alone. When it is done, the winner is explained in plain words, with the full plan behind it. Both "
-     "are saved in the folder named warroom in your home folder."),
+     "are saved in the folder you chose; press f on the home screen to see or change it."),
 )  # fmt: skip
-STEP_WORDS = (
-    ("Pitch", "Each model invents two ideas alone."),
-    ("Attack", "They hunt for flaws in ideas they did not write."),
-    ("Kill one, fix one", "Each author gives up one idea and repairs the other."),
-    ("Vote", "They rank what is left. Voting for yourself does not count."),
-    ("Blueprint", "The winner becomes a plan you can build from."),
-)
 KEYS = (
     ("/", "add a rule or answer a question, such as “it must work offline”"),
     ("space", "freeze the picture to read in peace; the models keep working"),
@@ -192,38 +264,13 @@ class GuideView(CanvasView):
             c.text(x, row, line, t.text)
             row += 1
         age = self.app.now - screen.turned
-        (self._funnel, self._steps, self._card, self._rooms, self._foundry, self._keys)[page](c, x, row + 1, w, c.h - row - 2, age)
-
-    def _funnel(self, c: Canvas, x: int, y: int, w: int, h: int, age: float) -> None:
-        """Three models, six ideas, three left, one."""
-        t = THEMES[self.app.mode]
-        big = h >= 16
-        size, each = WIDTH[big], w // 3
-        for i, family in enumerate(FAMILIES):
-            draw_emblem(c, x + i * each + (each - size) // 2, y, family, AgentVisualState.THINKING, t, self.app.now, big)
-        row = y + (6 if big else 4)
-        for stage, (alive, note) in enumerate((((0, 1, 2, 3, 4, 5), "six ideas"), ((1, 2, 4), "three survive"), ((2,), "one wins"))):
-            shown = ease((age - 0.5 - stage * 1.1) / 0.5)
-            if shown <= 0 or row >= c.h - 1:
-                break
-            wide = w // 6 - 2
-            for i in range(6):
-                color = t.accent if i in alive else t.line
-                for px in range(wide):
-                    for py in range(2 if i in alive else 1):
-                        c.px(x + i * (wide + 2) + px, row * 2 + py, mix(t.bg, color, shown))
-            c.text(x, row + 1, note, mix(t.bg, t.dim, shown))
-            row += 3
-
-    def _steps(self, c: Canvas, x: int, y: int, w: int, h: int, age: float) -> None:
-        t = THEMES[self.app.mode]
-        gap = 3 if h >= 15 else 2
-        lit = int(age / 1.2) % (len(STEP_WORDS) + 1)
-        for i, (name, words) in enumerate(STEP_WORDS):
-            here = i == lit
-            c.text(x, y + i * gap, str(i + 1), t.accent, attr=BOLD)
-            c.text(x + 4, y + i * gap, name, t.accent if here else t.text, attr=BOLD)
-            c.text(x + 24, y + i * gap, fit(words, w - 24), t.text if here else t.dim)
+        h, mode = c.h - row - 2, self.app.mode
+        if page == 0:
+            draw_funnel(c, mode, self.app.now, x, row + 1, w, h, age)
+        elif page == 1:
+            draw_steps(c, mode, x, row + 1, w, h, age)
+        else:
+            (self._card, self._rooms, self._foundry, self._keys)[page - 2](c, x, row + 1, w, h, age)
 
     def _card(self, c: Canvas, x: int, y: int, w: int, h: int, age: float) -> None:
         """A sample idea taking a hit, with what each part means beside it."""
@@ -382,6 +429,10 @@ class ModelsScreen(PageScreen):
 # --- past debates -----------------------------------------------------------------------------------
 
 
+def outcome(run: RunSummary) -> str:
+    return f"winner: {run.champion}" if run.champion else "built" if run.status == "completed" else "did not finish"
+
+
 class PastView(CanvasView, can_focus=True):
     BINDINGS = [
         Binding("up,k", "move(-1)", show=False), Binding("down,j", "move(1)", show=False),
@@ -406,11 +457,11 @@ class PastView(CanvasView, can_focus=True):
             when = run.started_at[:16].replace("T", " ")
             c.text(m, row, fit(run.topic, c.w - 2 * m - 20), t.accent if here else t.text, attr=BOLD)
             right(c, c.w - m, row, when, t.dim)
-            outcome = f"winner: {run.champion}" if run.champion else "built" if run.status == "completed" else "did not finish"
+            ended = outcome(run)
             if run.run_id in self.screen.open_builds:
-                outcome += ", and the build can go on" if run.champion else ", but can go on"
+                ended += ", and the build can go on" if run.champion else ", but can go on"
             by = f", an idea by {NAMES[run.winner]}" if run.winner else ""
-            c.text(m, row + 1, fit(f"{outcome}{by}", c.w - 2 * m), t.dim)
+            c.text(m, row + 1, fit(f"{ended}{by}", c.w - 2 * m), t.dim)
 
     def action_move(self, by: int) -> None:
         self.chosen = max(0, min(len(self.screen.runs) - 1, self.chosen + by))

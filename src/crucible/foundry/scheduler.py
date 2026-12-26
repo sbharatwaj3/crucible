@@ -354,7 +354,7 @@ class FoundryScheduler:
             self._show_plan()
         if build.phase == "gate" and not await self._pass_gate():
             self._end("completed" if request.entry_kind is PipelineEntryKind.SHIP else "aborted")
-            folder = default_runs_dir() / self._run_id
+            folder = (self.request.reports or default_runs_dir()) / self._run_id
             payload = {"export_dir": str(folder) if folder.is_dir() else "", "duration_ms": self._stream.now_ms()}
             self._emit("run_completed", summary="Stopped before building.", payload=payload)
             return
@@ -1048,7 +1048,7 @@ class FoundryScheduler:
             except WorkshopError as error:
                 log.warning("could not close the integration checkout: %s", error)
         result = report.debrief(build, suite=self._suite, commits=commits, stats=self._quota.states())
-        folder = default_runs_dir() / self._run_id
+        folder = (self.request.reports or default_runs_dir()) / self._run_id
         try:
             result = report.write_reports(build, result, folder)
         except OSError as error:

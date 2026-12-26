@@ -77,6 +77,34 @@ def _window(start: str, mode: ArenaMode | None = None) -> None:
     WarRoomApp(desk=desk, start=start, mode=mode or desk.settings.mode).run()
 
 
+@app.command()
+def folder(
+    path: Annotated[str | None, typer.Argument(help="The new folder. It is made if it is not there. Leave out to see the one in use.")] = None,
+) -> None:
+    """Show or change where everything War Room makes is kept."""
+    if path is None:
+        typer.echo(settings.folder())
+        return
+    _keep_in(path)
+
+
+def _keep_in(words: str) -> None:
+    from .desk import Desk
+
+    try:
+        typer.echo(f"From now on everything goes into {Desk().keep_in(words)}")
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(2) from None
+
+
+def _ask_where(window: bool, mock: bool) -> None:
+    """The home screen asks this too. Without a window nobody can answer, so what is made goes to ~/warroom."""
+    if window and not mock and not settings.asked():
+        typer.echo("Where should War Room keep everything it makes? Each program gets a folder of its own in there.")
+        _keep_in(typer.prompt("Folder", default=str(settings.suggestion())))
+
+
 def _find_run(store: Store, run_id: str) -> str:
     try:
         return store.resolve_run_id(run_id)
@@ -155,6 +183,7 @@ def run(
         _window("demo" if mock else "ask", mode)
         return
     picks = _picks(models, mock)
+    _ask_where(window, mock)
     if mock:
         typer.echo("The demo is scripted: it answers its own question, not yours.", err=True)
         brief = runtime.demo_brief(mode)
@@ -243,7 +272,7 @@ def history() -> None:
 @app.command()
 def export(
     run_id: RunId = "latest",
-    out: Annotated[Path | None, typer.Option(help="Folder to write into. Normally ~/warroom.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Folder to write into. Normally the one `warroom folder` names.")] = None,
 ) -> None:
     """Write a saved run's Markdown files again."""
     store = Store()
@@ -268,7 +297,7 @@ def ship(
     models: Models = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
-    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally ./crucible_builds/<name>.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `warroom folder` says.")] = None,
     auto_ship: Annotated[bool, typer.Option("--auto-ship", help="Build the winner without asking first.")] = False,
     effort: Effort = "high",
     no_web: Annotated[bool, typer.Option("--no-web", help="Turn off live web research.")] = False,
@@ -287,11 +316,12 @@ def ship(
         typer.echo(f"{e.errors()[0]['loc'][0]}: {e.errors()[0]['msg']}", err=True)
         raise typer.Exit(2) from None
     picks = _picks(models, mock)
+    _ask_where(window, mock)
     if mock:
         typer.echo("The demo is scripted: it answers its own question, not yours.", err=True)
         brief = runtime.demo_brief(mode)
     _play(
-        runtime.build_ship(brief, out=out, parent=Path.cwd() / "crucible_builds", picks=picks, duels=duel or [], auto_ship=auto_ship,
+        runtime.build_ship(brief, out=out, parent=settings.folder(), picks=picks, duels=duel or [], auto_ship=auto_ship,
                            mock=mock, speed=speed if window else 0 if mock else 1),
         window,
     )  # fmt: skip
@@ -304,7 +334,7 @@ def build(
     models: Models = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
-    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally ./crucible_builds/<name>.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `warroom folder` says.")] = None,
     effort: Effort = "high",
     timeout: Timeout = 1200,
     headless: Headless = False,
@@ -317,9 +347,10 @@ def build(
         typer.echo(f"{spec} is empty.", err=True)
         raise typer.Exit(2)
     title = runtime.title_of(text)
+    _ask_where(sys.stdout.isatty() and not headless, mock)
     _build(
         BuildRequest(entry_kind=PipelineEntryKind.BUILD, title=title, spec=text, mode=mode, effort=effort, mock=mock, timeout_seconds=timeout,
-                     repo=(out or runtime.free_folder(Path.cwd() / "crucible_builds", title)).resolve(), duels=duel or [], constraints=constraint or []),
+                     repo=(out or runtime.free_folder(settings.folder(), title)).resolve(), duels=duel or [], constraints=constraint or []),
         models, headless, speed,
     )  # fmt: skip
 
@@ -343,6 +374,7 @@ def feat(
     if not feature.strip():
         typer.echo("Say what should be new.", err=True)
         raise typer.Exit(2)
+    _ask_where(sys.stdout.isatty() and not headless, mock)
     _build(
         BuildRequest(entry_kind=PipelineEntryKind.FEAT, title=runtime.title_of(feature), spec=feature, repo=repo.resolve(), new=False, branch=branch,
                      mode=mode, effort=effort, mock=mock, timeout_seconds=timeout, duels=duel or [], constraints=constraint or []),

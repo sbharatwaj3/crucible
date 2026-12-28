@@ -83,7 +83,8 @@ class _Workshop:
     def _checker(self, keeper: WorktreeManager) -> GauntletEngine:
         request = self.session.request
         return GauntletEngine(
-            keeper, self.session.duel_order, effort=request.effort, turn_timeout=self.session.turn_seconds, note=self.seats.note
+            keeper, self.session.duel_order, effort=request.effort, turn_timeout=self.session.turn_seconds,
+            attack_timeout=self.session.scale.attack, note=self.seats.note,
         )
 
 

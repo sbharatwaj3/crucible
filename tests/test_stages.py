@@ -91,7 +91,7 @@ def ready(s, monkeypatch):
 
 
 async def test_one_builder_makes_every_stage_and_a_rival_looks_at_what_is_risky(shop, monkeypatch):
-    s = ready(shop(SEATS, staged()), monkeypatch)
+    s = ready(shop(SEATS, staged(), size="full"), monkeypatch)
     result = await s.run()
     assert [(t.kind, t.node, t.agent) for t in s.turns] == [("build", FOUNDATION, CLAUDE), ("build", "stage-2", CLAUDE), ("integrate", ASSEMBLY, CLAUDE)]
     assert [a[0] for a in s.checker.asked] == ["stage-2", ASSEMBLY] and all(a[2] != CLAUDE for a in s.checker.asked)
@@ -492,7 +492,7 @@ def test_the_winner_of_a_debate_is_not_debated_again(monkeypatch):
 
 async def test_an_old_attack_that_no_longer_fits_does_not_stop_a_later_stage(shop, monkeypatch):
     """A test a rival left behind in stage 2 may contradict what stage 3 is meant to change."""
-    s = ready(shop(SEATS, staged()), monkeypatch)
+    s = ready(shop(SEATS, staged(), size="full"), monkeypatch)
     attack = s.checker.attack
 
     async def leaves_a_guard(task, path, *args, **kw):
@@ -511,7 +511,7 @@ async def test_an_old_attack_that_no_longer_fits_does_not_stop_a_later_stage(sho
 
 
 async def test_a_part_that_somebody_else_rescued_may_still_be_repaired_after_the_attack(shop, monkeypatch):
-    s = ready(shop(SEATS, staged(stack="python", packages=[], how_to_run="python a.py", start_check="python a.py")), monkeypatch)
+    s = ready(shop(SEATS, staged(stack="python", packages=[], how_to_run="python a.py", start_check="python a.py"), size="full"), monkeypatch)
     s.checker.attacks["stage-2"] = ["needs GUARD"]
 
     def work(turn):

@@ -7,6 +7,7 @@ import sys
 from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
+from zlib import crc32
 
 from crucible.contracts import (
     ASSEMBLY,
@@ -129,15 +130,19 @@ def staged_plan(
     draft: StagedDraft, *, run_id: str, kind: PipelineEntryKind, profile: RepoProfile, seats: Sequence[AgentId], size: Size,
     mode: ArenaMode = ArenaMode.WARROOM,
 ) -> ExecutionPlan:  # fmt: skip
-    """One builder for everything, one stage after the other, and a rival who looks at what is risky and at the whole."""
-    people = _Crew(seats).pick("contracts")
+    """One builder for everything, one stage after the other. A rival looks at the whole, in a large project at what is hard too."""
+    builder = _Crew(seats).pick("contracts")["assigned_builder"]
+    rivals = [a for a in seats if a.family != builder.family] or [a for a in seats if a != builder] or [builder]
     last = len(draft.stages) - 1
+    attacked = [n for n, stage in enumerate(draft.stages) if n == last or (stage.hard and size == "full")]
+    first = crc32(run_id.encode())  # so that it is not the same rival in every build
     names = [FOUNDATION, *(f"stage-{n}" for n in range(2, last + 1)), ASSEMBLY]
     tasks = [
         WorktreeTask(
             node_id=names[n], title=stage.title, wave=n, role="integration" if n == last else "worker", depends_on=names[max(0, n - 1) : n],
             owned_globs=["**"], instructions=stage.instructions, acceptance_checks=stage.acceptance_checks, blurb=stage.blurb,
-            high_risk=stage.hard, attacked=n == last or (stage.hard and size != "quick"), **people,
+            high_risk=stage.hard, attacked=n in attacked, assigned_builder=builder,
+            assigned_reviewer=rivals[(first + (attacked.index(n) if n in attacked else 0)) % len(rivals)],
         )
         for n, stage in enumerate(draft.stages)
     ]  # fmt: skip

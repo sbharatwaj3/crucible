@@ -24,6 +24,7 @@ class Settings(BaseModel):
     effort: Literal["standard", "high", "max"] = "high"
     web: bool = True
     fitting: bool = True  # call in the strongest model for the hard jobs of a build, whatever is chosen above
+    motion: Literal["auto", "full", "light", "still"] = "auto"  # how much the pictures move; auto: as much as the computer can
     seen_home: bool = False
     folder: str | None = None  # for everything we make; None until somebody has been asked
 

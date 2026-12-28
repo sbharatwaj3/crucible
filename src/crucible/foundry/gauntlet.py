@@ -116,6 +116,7 @@ class GauntletEngine:
         *,
         effort: str = "high",
         turn_timeout: int = 1200,
+        attack_timeout: int | None = None,
         test_timeout: float = 300,
         note: Callable[[WorkspaceTurnResult], object] = lambda result: None,
     ) -> None:
@@ -123,6 +124,7 @@ class GauntletEngine:
         self._build_prompt = build_prompt
         self._effort = effort
         self._turn_timeout = turn_timeout
+        self._attack_timeout = min(turn_timeout, attack_timeout or turn_timeout)
         self._test_timeout = test_timeout
         self._note = note
 
@@ -290,7 +292,7 @@ class GauntletEngine:
 
     async def _turn(
         self, provider: AgentProvider, task: WorktreeTask, path: Path, prompt: str, files: list[str], max_turns: int,
-        profile: RepoProfile, emit: Emit,
+        profile: RepoProfile, emit: Emit, seconds: int = 0,
     ) -> WorkspaceTurnResult:
         async def on_event(event: ArenaEvent) -> None:
             emit(event.event_type, agent=event.agent or provider.agent_id, node_id=task.node_id, summary=event.summary,
@@ -298,7 +300,7 @@ class GauntletEngine:
                  payload=event.payload)
 
         return await provider.invoke_workspace(
-            cwd=str(path), prompt=prompt, owned_globs=files, max_turns=max_turns, timeout_seconds=self._turn_timeout,
+            cwd=str(path), prompt=prompt, owned_globs=files, max_turns=max_turns, timeout_seconds=seconds or self._turn_timeout,
             on_event=on_event, effort=self._effort, commands=[c for c in (profile.test_command, profile.lint_command) if c],
         )
 
@@ -312,6 +314,7 @@ class GauntletEngine:
         prompt = attack_prompt(
             task, file=file, command=_focused(profile.test_command, [file]), attempt=attempt, directives=directives,
             built=[f for f in built if f not in earlier], earlier=earlier, duel=duel,
+            minutes=max(1, self._attack_timeout // 60 - 1) if self._attack_timeout < self._turn_timeout else 0,
         )
         emit("gauntlet_attack", agent=reviewer.agent_id, node_id=task.node_id,
              summary=f"{AGENT_NAMES[reviewer.agent_id]} is looking for a way to break {task.title}",
@@ -319,7 +322,9 @@ class GauntletEngine:
         before = await self._keeper.snapshot(path)
         turn = None
         try:
-            turn = await self._turn(reviewer, task, path, prompt, [file], ATTACK_TURNS, profile, emit)
+            turn = await self._turn(reviewer, task, path, prompt, [file], ATTACK_TURNS, profile, emit, self._attack_timeout)
+            if not (turn.ok or turn.rate_limited or turn.auth_error) and (path / file).is_file():
+                turn = turn.model_copy(update={"ok": True})  # its time was up; what it had written by then counts
         finally:
             meddled = await self._keeper.put_back(path, before, keep=[file] if turn and turn.ok else [])
         if not turn.ok:

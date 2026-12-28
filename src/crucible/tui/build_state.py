@@ -420,6 +420,8 @@ class BuildState:
         if not e.node_id and e.summary and e.visual_state is AgentVisualState.THINKING and self.planned_at is None and e.summary != "thinking":
             self.step_words = clean(e.summary)
             self.architect = e.agent or self.architect
+        if e.visual_state is AgentVisualState.THINKING and self.planned_at is None:
+            self.waiting = ""
         if (agent := self.agents.get(e.agent)) and e.visual_state and e.visual_state is not agent.state:
             agent.was_working, agent.state, agent.since = agent.working, e.visual_state, now
 

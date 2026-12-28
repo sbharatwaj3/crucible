@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path, PurePosixPath
+from time import monotonic
 from typing import Any
 
 from crucible.contracts import (
@@ -65,7 +66,7 @@ from crucible.engine.stream import EventStream
 from crucible.prompts import build as prompts
 from crucible.prompts import stages
 
-from . import architect, report
+from . import architect, net, report
 from .checkpoints import Build, BuildRequest, Checkpoints
 from .look import PICTURE
 from .repo_mapper import IS_TEST, read_repo, read_source
@@ -86,6 +87,7 @@ log = logging.getLogger(__name__)
 
 GRACE_SECONDS = 30  # in case a provider misses its own deadline
 MAX_LIMITS = 12  # rate limits in a row on one piece of work
+MAX_CUTS = 3  # turns in a row that reached nobody although the internet is there
 SHORT_REST = 10 * 60_000  # milliseconds; a rival who is back this soon is waited for, a longer rest is not
 SHARED_LIMIT = 40_000  # characters of shared files in a prompt
 _LIMIT_WORDS = re.compile(r"rate.?limit|usage limit|limit reached|quota|too many requests|\b429\b", re.I)
@@ -197,6 +199,8 @@ class FoundryScheduler:
         self._proposals: list[Proposal] | None = None  # how the others would do it; None until they have been asked
         self._had = sum(s.ms for s in saved.spent) if saved else 0  # going on is a new yes, so it counts from here
         self._stopped = False  # the limit of this size is reached, nothing new is begun
+        self._net = False  # the internet was there when this began, so it can be missed
+        self._cuts = 0  # turns in a row that reached nobody
 
     @classmethod
     def resume(
@@ -380,12 +384,13 @@ class FoundryScheduler:
             "run_id": self._run_id, "entry_kind": request.entry_kind.value, "project_name": name,
             "request": request.title, "mode": self.mode.value, "mock": request.mock,
             "agents": [a.value for a in self.agents], "models": {a.value: m for a, m in self.models.items()},
-            "repo_path": request.repo.as_posix(), "resumed": self._resumed,
+            "repo_path": request.repo.as_posix(), "resumed": self._resumed, "at_ms": round(time.time() * 1000),
         }  # fmt: skip
         self._emit("build_started", summary=request.title, payload=payload)
         if not self._resumed:
             for directive in self._steering.directives:
                 self._announce(directive)
+        self._net = not request.mock and await net.online()
         if build.phase == "planning":
             await self._read_repository()
             await self._draw_plan()
@@ -516,7 +521,10 @@ class FoundryScheduler:
             finally:
                 self._quota.give_back(agent)
             limited = bool(_LIMIT_WORDS.search(reason)) and "no valid JSON" not in reason
-            self._quota.note(WorkspaceTurnResult(agent=agent, ok=False, rate_limited=limited, error_message=reason))
+            failed = WorkspaceTurnResult(agent=agent, ok=False, rate_limited=limited, error_message=reason)
+            if await self._cut_off(failed):
+                continue
+            self._quota.note(failed)
             self._emit("agent_state", agent=agent, visual_state=AgentVisualState.ERROR, summary=reason)
             if not only:
                 self._warn(f"{AGENT_NAMES[agent]} could not draw up the plan: {reason}", agent=agent)
@@ -733,8 +741,9 @@ class FoundryScheduler:
         if not task.owned_globs:
             self._status(task, NodeStatus.MERGED, reason="Nothing was needed here.")
             return
-        job = _Job(task)
-        self.build.known = [k for k in self.build.known if k.node_id != task.node_id]  # of an earlier try
+        job = _Job(task, attacked=bool(task.worktree_path) and any(v.node_id == task.node_id and v.reviewed for v in self.build.verdicts))
+        if not job.attacked:
+            self.build.known = [k for k in self.build.known if k.node_id != task.node_id]  # of an earlier try
         outcome = await self._duel(job) if task.is_duel and not task.worktree_path else None
         if outcome:
             broken = outcome.open_failures
@@ -873,7 +882,7 @@ class FoundryScheduler:
         gets one more try, with somebody else if anybody is awake."""
         task = job.task
         failed: set[AgentId] = set()
-        limits = 0
+        limits, cut = 0, False
         while True:
             wanted = [task.assigned_builder, *sorted(self.agents, key=self._turns.__getitem__)]
             not_again = {*avoid, *failed}
@@ -883,16 +892,20 @@ class FoundryScheduler:
                     task.assigned_builder = agent
                     self._announce_rival(task)
                     self._status(task, status, agent, reason)
-                elif task.status is not status or failed or limits:
+                elif task.status is not status or failed or limits or cut:
                     self._status(task, status, agent, reason)
                 before = _attack_files(job.path, self.build.plan.repo.attack_glob)
                 turn = await self._invoke(agent, job, status, await prompt())
             finally:
                 self._quota.give_back(agent)
-            self._quota.note(turn)
+            cut = await self._cut_off(turn)
             settled = await self._settle(job, before)
             if settled.sha:
                 job.authors.add(agent)
+            if cut:
+                reason = "The connection was gone for a while. Now it goes on."
+                continue
+            self._quota.note(turn)
             if turn.rate_limited or turn.auth_error:
                 limits += 1
                 if limits > MAX_LIMITS:
@@ -1051,8 +1064,9 @@ class FoundryScheduler:
         task, repo = job.task, self.build.plan.repo
         never = {task.assigned_builder}
         failed: set[AgentId] = set()
-        limits = 0
-        while limits <= MAX_LIMITS:
+        limits, began = 0, monotonic()
+        # Somebody else may try when a rival could not, but not after one that has used up the time for it.
+        while limits <= MAX_LIMITS and monotonic() - began < self.scale.attack:
             avoid = never | failed
             if self._soon(avoid | job.authors):
                 avoid |= job.authors
@@ -1076,7 +1090,11 @@ class FoundryScheduler:
                 )  # fmt: skip
             finally:
                 self._quota.give_back(reviewer)
-            self._quota.note(turn)
+            waiting = monotonic()
+            if cut := await self._cut_off(turn):
+                began += monotonic() - waiting
+            else:
+                self._quota.note(turn)
             changed = await self._keeper.changed(job.name)
             if strays := self._keeper.outside(changed, [*task.owned_globs, repo.attack_glob]):
                 await _see_through(self._keeper.restore(job.name, strays))
@@ -1085,6 +1103,8 @@ class FoundryScheduler:
                 if "gauntlet_verdict" not in told:
                     self._show_verdict(verdict)
                 return verdict
+            if cut:
+                continue
             if turn.rate_limited or turn.auth_error:
                 limits += 1
             else:
@@ -1249,6 +1269,24 @@ class FoundryScheduler:
         agent = await self._quota.borrow(order, avoid)
         self._turns[agent] += 1
         return agent
+
+    async def _cut_off(self, turn: WorkspaceTurnResult) -> bool:
+        """Whether a turn failed only because there was no internet. Comes back once there is; such a turn is nobody's
+        fault and does not count."""
+        if turn.ok or not self._net:
+            self._cuts = 0
+            return False
+        if await net.online():
+            self._cuts = self._cuts + 1 if net.UNREACHED.search(turn.error_message or "") else 0
+            if not 0 < self._cuts <= MAX_CUTS:
+                return False
+        else:
+            self._emit("build_waiting", summary="No internet connection. The build goes on by itself as soon as it is back.",
+                       payload={"agents": [], "until_ms": 0})  # fmt: skip
+            while not await net.online():
+                await net.pause(net.PAUSE)
+        self._had += turn.duration_ms
+        return True
 
     def _tell_wait(self, avoid: Collection[AgentId]) -> None:
         """A screen that stands still for hours has to say what for."""

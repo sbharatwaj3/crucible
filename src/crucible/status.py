@@ -18,11 +18,13 @@ def describe(store: Store, run_id: str) -> str:
     build = Checkpoints(store).load_build(run_id)
     lines = [run.topic.strip().splitlines()[0][:100], f"State: {_WORDS[run.status]}"]
     if events:
-        began = datetime.fromisoformat(run.started_at).timestamp()
-        ago = (datetime.now().timestamp() - began) - events[-1].timestamp_ms / 1000
+        # The clock of a run stands still between a stop and going on, so count from where it last started.
+        start = next((e for e in reversed(events) if e.event_type == "build_started" and "at_ms" in e.payload), None)
+        began = start.payload["at_ms"] / 1000 if start else datetime.fromisoformat(run.started_at).timestamp()
+        ago = datetime.now().timestamp() - began - (events[-1].timestamp_ms - (start.timestamp_ms if start else 0)) / 1000
         if run.status == "running":
             lines.append(f"Last sign of life: {max(0, round(ago / 60))} minutes ago")
-    if build:
+    if build or any(e.event_type == "build_started" for e in events):
         lines += _build(build, events, run.status == "running")
     elif rounds := [e for e in events if e.event_type == "round_started"]:
         lines.append(f"Round {rounds[-1].payload['index']} of 5: {rounds[-1].payload['title']}")
@@ -38,8 +40,8 @@ def describe(store: Store, run_id: str) -> str:
     return "\n".join(lines)
 
 
-def _build(build: Build, events: list[ArenaEvent], running: bool) -> list[str]:
-    if not build.plan:
+def _build(build: Build | None, events: list[ArenaEvent], running: bool) -> list[str]:
+    if not build or not build.plan:
         return ["The plan is being drawn up."] if running else ["It stopped before there was a plan."]
     lines = [f"Folder: {build.plan.repo.root_path}"]
     if running and events and (waits := next((e for e in reversed(events) if e.event_type in ("build_waiting", "node_status")), None)):
@@ -48,9 +50,12 @@ def _build(build: Build, events: list[ArenaEvent], running: bool) -> list[str]:
     for n, task in enumerate(build.plan.tasks, 1):
         who = f", {AGENT_NAMES[task.assigned_builder]}" if task.status not in (NodeStatus.PENDING, NodeStatus.MERGED, NodeStatus.FAILED) else ""
         lines.append(f"  {n}. {task.title}: {STATUS_WORDS[task.status]}{who}")
-    used = sum(s.ms for s in build.spent) / 60_000
+    now = max((n for n, e in enumerate(events) if e.event_type == "build_started"), default=0)  # going on starts the count anew
+    used = sum(e.payload["ms"] for e in events[now:] if e.event_type == "model_usage") / 60_000
+    whole = sum(s.ms for s in build.spent) / 60_000
     size = f" of {scale(build.plan.size).minutes} for a {build.plan.size} project" if build.plan.size else ""
-    lines.append(f"The models have worked {used:.0f} minutes{size}.")
+    before = f" since the last start, {whole:.0f} in all" if whole - used >= 1 else ""
+    lines.append(f"The models have worked {used:.0f} minutes{size}{before}.")
     lines += [f"Known problem: {k.text}" for k in build.known if not k.minor]
     if build.phase == "done" and build.how_to_run:
         lines.append(f"Start it with: {build.how_to_run}")

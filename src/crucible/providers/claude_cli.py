@@ -27,6 +27,8 @@ class ClaudeTurn(Turn):
         self.running: dict[str, tuple[str, str]] = {}  # tool calls without a result yet
 
     def feed(self, obj: dict) -> None:
+        if obj.get("type") in ("stream_event", "assistant"):
+            self.ended = False  # it has thought of something else after its answer
         match obj.get("type"):
             case "system" if obj.get("subtype") == "init" and obj.get("model"):
                 self.emit("model_reported", payload={"model": model_label(obj["model"])})
@@ -49,8 +51,9 @@ class ClaudeTurn(Turn):
             case "result":
                 self.ended = True
                 used = obj.get("usage") or {}
-                self.usage = (used.get("input_tokens", 0) + used.get("cache_creation_input_tokens", 0),
-                              used.get("cache_read_input_tokens", 0), used.get("output_tokens", 0))
+                fresh, cached, written = self.usage  # each answer tells only what it took itself
+                self.usage = (fresh + used.get("input_tokens", 0) + used.get("cache_creation_input_tokens", 0),
+                              cached + used.get("cache_read_input_tokens", 0), written + used.get("output_tokens", 0))
                 # A failed run still says subtype "success"; only is_error tells the truth.
                 if obj.get("is_error"):
                     errors = "; ".join(map(str, obj.get("errors") or []))

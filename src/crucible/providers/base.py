@@ -35,6 +35,7 @@ T = TypeVar("T", bound=BaseModel)
 
 STDERR_TAIL = 4000
 PIPE_GRACE = 1.0  # seconds for the pipes to drain once the CLI has exited
+LINGER = 20.0  # seconds a CLI may go on after its last word; something it started may never end
 MIN_RETRY_SECONDS = 20
 _JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 _AUTH_PROBLEM = re.compile(
@@ -69,6 +70,7 @@ def child_env() -> dict[str, str]:
     env.pop("ANTHROPIC_API_KEY", None)  # would bill the API instead of the subscription login
     env.pop("CLAUDECODE", None)  # trips claude's nested-session check
     env["PYTHONUTF8"] = "1"
+    env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"  # claude waits for what it left running, minutes after it is done
     return env
 
 
@@ -212,8 +214,10 @@ async def run_streaming(
     cwd: Path,
     timeout: float,  # noqa: ASYNC109
     on_line: Callable[[str], Awaitable[None]],
+    finished: Callable[[], bool] = lambda: False,
 ) -> ProcessResult:
-    """Run `cmd`, feed `stdin`, hand each stdout line to `on_line`. Kills the tree on any way out."""
+    """Run `cmd`, feed `stdin`, hand each stdout line to `on_line`. Kills the tree on any way out. A child that has
+    `finished` its answer and does not end is ended, and counts as one that ended well."""
     proc, kill_tree = await _spawn(
         cmd,
         stdin=asyncio.subprocess.PIPE,
@@ -257,6 +261,7 @@ async def run_streaming(
     async def drained() -> bool:
         return bool((await asyncio.wait([pipes], timeout=PIPE_GRACE))[0])
 
+    said_all: float | None = None
     try:
         async with asyncio.timeout(timeout) as deadline:
             # Watch returncode: proc.wait() also waits for the pipes, which a grandchild may hold open.
@@ -266,6 +271,12 @@ async def run_streaming(
                     await asyncio.sleep(0.02)
                 else:
                     await asyncio.wait([pipes], timeout=0.05)
+                said_all = (said_all or time.monotonic()) if finished() else None
+                if said_all and time.monotonic() - said_all > LINGER:
+                    kill_tree()
+                    break
+            else:
+                said_all = None
             if not await drained():
                 kill_tree()
                 if not await drained():  # the holder escaped the tree
@@ -282,7 +293,7 @@ async def run_streaming(
             task.cancel()
         await asyncio.gather(pipes, *tasks, return_exceptions=True)
         await _close(proc)
-    return ProcessResult(proc.returncode, err.decode("utf-8", errors="replace"))
+    return ProcessResult(0 if said_all else proc.returncode, err.decode("utf-8", errors="replace"))
 
 
 class Chunker:
@@ -664,7 +675,8 @@ class CliProvider:
         await drain()
         start = time.monotonic()
         try:
-            return await run_streaming(command, stdin=stdin, env=child_env(), cwd=cwd, timeout=remaining, on_line=on_line)
+            return await run_streaming(command, stdin=stdin, env=child_env(), cwd=cwd, timeout=remaining, on_line=on_line,
+                                       finished=lambda: turn.ended)
         finally:  # a turn that was cut off has cost something too
             fresh, cached, written = turn.usage
             turn.flush()

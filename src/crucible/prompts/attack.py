@@ -22,7 +22,7 @@ Somebody has just finished the part of a program described below. Their own test
 
 One thing counts here: a test that fails because the part breaks a promise. The orchestrator runs your file itself, twice, and believes only the exit code. Opinions, style, naming and "this could be cleaner" count for nothing. This is the only attack there will be. Whatever your tests prove goes back to the builder once, all of it together, and is repaired in one go. A bug you leave out stays in.
 
-Look for bugs that somebody would notice: a wrong result, lost work, something that hangs, a screen that misleads, a promised thing that is missing. A click that is off by a billionth of a pixel is real and does not matter. Leave such things out of the tests; there is a place for them in your last message."""
+Look for bugs that somebody would notice: a wrong result, lost work, something that hangs, a screen that misleads or jumps, a promised thing that is missing. Whatever a person can see on the screen counts as noticed, however small its cause. A click that is off by a billionth of a pixel is real and does not matter. Leave such things out of the tests; there is a place for them in your last message."""
 
 DUEL_TITLE = """\
 # Break every version of this part
@@ -48,6 +48,11 @@ METHOD = """\
    - **Limits.** Rounding, overflow, time zones, daylight saving, leap days; growth that is fine for ten items and hopeless for the size that was promised.
 3. Try the three most promising ones first. Run them, read what happens, and follow whatever surprises you. When a test fails, ask whether the part is wrong or the test is. If you cannot point at the promise it breaks, drop it.
 4. Do not stop at the first bug. Go on until you have looked everywhere that matters, then keep one test for each separate bug, up to ten, and a few for the hardest promises that held. Two tests for the same bug are one too many."""
+
+TIME = """\
+## Your time
+
+You have about {minutes} minutes. Then you are stopped, and only what is in your file counts. So do not read everything first: look at what a person uses, go straight for the most likely bug, and write the file as soon as one is proven. Add the next ones to it as you go, and keep it runnable at every moment."""
 
 RULES = """\
 ## The file
@@ -90,9 +95,10 @@ def attack_prompt(
     built: Sequence[str] = (),
     earlier: Sequence[str] = (),
     duel: bool = False,
+    minutes: int = 0,
 ) -> str:
     """`file` is the one file the reviewer writes, `command` runs it, `built` is what the part consists of and
-    `earlier` the attack files that are already there."""
+    `earlier` the attack files that are already there. `minutes` is what the reviewer has, if that is little."""
     python = file.endswith(".py")
     rules = RULES.format(
         file=file, command=" ".join(f'"{c}"' if " " in c else c for c in command),
@@ -114,6 +120,7 @@ def attack_prompt(
         _field("Earlier attacks. The part has been repaired since and passes them now, so look somewhere else, and at "
                "whatever the repair may have broken", _bullets(list(earlier))),
         METHOD,
+        TIME.format(minutes=minutes) if minutes else "",
         rules,
         ENDING.format(nothing=NOTHING_FOUND, unproven=UNPROVEN, minor=MINOR),
     )

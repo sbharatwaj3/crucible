@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from crucible.contracts import (
@@ -9,6 +10,7 @@ from crucible.contracts import (
     ASSEMBLY,
     FOUNDATION,
     BuildDebrief,
+    KnownProblem,
     NodeStatus,
     PipelineEntryKind,
     ProofFailure,
@@ -159,10 +161,17 @@ def _open_points(build: Build, result: BuildDebrief) -> list[str]:
     if result.escalated_nodes or result.blocked_nodes:
         points.append(f"To try these again: `warroom resume {result.run_id}`")
     known = [f"**{_line(build.plan.task(k.node_id).title)}**: {_line(k.text)}{' (nobody would notice)' if k.minor else ''}" for k in result.known_problems]
+    words = known_words(result.known_problems)
     return [
         *([f"## Still open\n\n{_bullets(points)}"] if points else []),
-        *([f"## Known problems\n\nFound and left in, because none of them keeps it from working. The tests that show them are in `known_problems`.\n\n{_bullets(known)}"] if known else []),
+        *([f"## Known problems\n\n{words}\n\n{_bullets(known)}"] if known else []),
     ]
+
+
+def known_words(known: Sequence[KnownProblem]) -> str:
+    """Only what a person would notice has a test."""
+    kept = " The tests that show them are in `known_problems`." if any(not k.minor for k in known) else ""
+    return f"Found and left in, because none of them keeps it from working.{kept}"
 
 
 def _usage(result: BuildDebrief) -> list[str]:

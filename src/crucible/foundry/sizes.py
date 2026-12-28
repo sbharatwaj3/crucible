@@ -16,6 +16,7 @@ class Scale:
     most: int
     minutes: int  # of models working, before it stops and asks. shortcut: a guess, set it from recorded builds
     turn: int  # seconds a model gets for one piece of work
+    attack: int  # seconds a rival gets to look for bugs; what it has written by then counts
     steps: int  # tool calls in one turn; only Claude's CLI takes a limit
     strong: frozenset[Job]  # who gets the strongest model; everybody else the everyday one
     council: bool  # the others say how they would do it before the plan is drawn up
@@ -23,9 +24,9 @@ class Scale:
 
 
 SCALES: dict[Size, Scale] = {
-    "quick": Scale("2 stages", 2, 30, 1200, 80, frozenset(), False, "A small tool or page"),
-    "normal": Scale("2 to 4 stages", 4, 90, 1800, 150, frozenset({"plan", "hard"}), True, "A program with some features"),
-    "full": Scale("4 to 8 stages", 8, 240, 3600, 250, frozenset({"plan", "hard", "attack"}), True, "A large project"),
+    "quick": Scale("2 stages", 2, 30, 1200, 300, 80, frozenset(), False, "A small tool or page"),
+    "normal": Scale("2 to 4 stages", 4, 90, 1800, 420, 150, frozenset({"plan", "hard"}), True, "A program with some features"),
+    "full": Scale("4 to 8 stages", 8, 240, 3600, 900, 250, frozenset({"plan", "hard", "attack"}), True, "A large project"),
 }  # fmt: skip
 
 

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 from .contracts import AgentId, ArenaMode
 
 log = logging.getLogger(__name__)
-NAME = "War Room - projects"  # the folder we suggest
+NAME = "Crucible - projects"  # the folder we suggest
 RESULTS = "Debate results"  # beside the programs; it has a space, so no program is ever given this name
 
 
@@ -58,7 +58,13 @@ def asked() -> bool:
 
 def folder() -> Path:
     """One place, whatever folder the command was typed in: programs directly in it, debates in RESULTS."""
-    return Path(os.environ.get("CRUCIBLE_RUNS") or load().folder or Path.home() / "warroom")
+    return Path(os.environ.get("CRUCIBLE_RUNS") or load().folder or _unasked())
+
+
+def _unasked() -> Path:
+    """Where things go before anybody has chosen. The program had another name once, and what is there stays there."""
+    old = Path.home() / "warroom"
+    return old if old.is_dir() else Path.home() / "crucible"
 
 
 def suggestion() -> Path:

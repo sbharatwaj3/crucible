@@ -530,7 +530,7 @@ async def test_signed_out_is_offline_for_good(desk):
         clock.now += 1e6
         assert status(quota, agent).status is ProviderQuotaStatus.OFFLINE
     assert [e["payload"]["until_ms"] for _, e in log] == [0, 0, 0] and "no login" in log[0][1]["payload"]["reason"]
-    with pytest.raises(WorkshopError, match="warroom doctor"):
+    with pytest.raises(WorkshopError, match="crucible doctor"):
         await quota.borrow([CLAUDE])
 
 

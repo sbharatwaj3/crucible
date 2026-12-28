@@ -104,7 +104,7 @@ class LiveSession:
             self._over = True
             self._steering.close()
             self._stream = EventStream(self.store, "", on_event)
-            summary = f"The run history cannot be written ({error}). Close other war room windows and try again."
+            summary = f"The run history cannot be written ({error}). Close other Crucible windows and try again."
             await self._stream.send_unrecorded("run_error", summary=summary, payload={"fatal": True})
             return
         self._stream = EventStream(self.store, self._run_id, on_event)

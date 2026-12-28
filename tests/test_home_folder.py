@@ -34,16 +34,16 @@ def newcomer(tmp_path, monkeypatch):
 
 
 def test_the_suggestion_lies_beside_the_projects_somebody_has(newcomer):
-    assert settings.suggestion() == newcomer / "Projects" / "War Room - projects"
+    assert settings.suggestion() == newcomer / "Projects" / "Crucible - projects"
     (newcomer / "Projects").rmdir()
-    assert settings.suggestion().name == "War Room - projects"
+    assert settings.suggestion().name == "Crucible - projects"
 
 
-def test_until_somebody_chooses_it_is_the_old_place_and_then_everything_moves(newcomer, tmp_path):
+def test_until_somebody_chooses_there_is_a_default_and_then_everything_moves(newcomer, tmp_path):
     from crucible.desk import Desk
 
-    assert not settings.asked() and settings.folder() == newcomer / "warroom"
-    chosen = tmp_path / "War Room - projects"
+    assert not settings.asked() and settings.folder() == newcomer / "crucible"
+    chosen = tmp_path / "Crucible - projects"
     assert Desk().keep_in(f'"{chosen}"') == chosen.resolve() and chosen.is_dir()
     assert settings.asked() and Desk().builds() == chosen.resolve()
     assert default_runs_dir() == chosen.resolve() / "Debate results"
@@ -71,7 +71,7 @@ def test_the_command_shows_and_changes_it(newcomer, tmp_path):
     def typed(*words):
         return CliRunner().invoke(cli, ["folder", *words])
 
-    assert "warroom" in typed().output
+    assert "crucible" in typed().output
     assert typed(str(tmp_path / "My things")).exit_code == 0
     assert "My things" in "".join(typed().output.splitlines())
     assert typed("nowhere").exit_code == 2
@@ -80,7 +80,7 @@ def test_the_command_shows_and_changes_it(newcomer, tmp_path):
 async def test_a_debate_and_a_build_both_land_in_a_folder_with_spaces(newcomer, tmp_path):
     from crucible.desk import Desk
 
-    chosen = Desk().keep_in(str(tmp_path / "War Room - projects"))
+    chosen = Desk().keep_in(str(tmp_path / "Crucible - projects"))
 
     async def ignore(_event): ...
 
@@ -133,10 +133,10 @@ async def test_somebody_new_is_asked_first_and_only_once(newcomer, size):
     app, desk = office()
     async with app.run_test(size=size) as pilot:
         await settle(pilot, lambda: isinstance(app.screen, FolderScreen) and "will be made for you" in seen(app))
-        assert "War Room - projects" in seen(app) and "Debate results" in seen(app) and "Enter use this folder" in keys(app)
+        assert "Crucible - projects" in seen(app) and "Debate results" in seen(app) and "Enter use this folder" in keys(app)
         await pilot.press("enter")
         await settle(pilot, lambda: isinstance(app.screen, HomeScreen))
-        assert desk.builds() == (newcomer / "Projects" / "War Room - projects").resolve() and desk.builds().is_dir()
+        assert desk.builds() == (newcomer / "Projects" / "Crucible - projects").resolve() and desk.builds().is_dir()
     app, _ = office()
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
@@ -171,7 +171,7 @@ async def test_it_can_wait_and_is_not_asked_twice_in_one_visit(newcomer):
 async def test_after_a_demo_the_question_comes_with_the_first_prompt(newcomer):
     app, _ = office(start="demo")
     async with app.run_test(size=(120, 36)) as pilot:
-        await settle(pilot, lambda: isinstance(app.screen, ArenaScreen))  # `warroom demo` once died right here
+        await settle(pilot, lambda: isinstance(app.screen, ArenaScreen))  # `crucible demo` once died right here
         await app.go_home()
         await pilot.press("a")
         await settle(pilot, lambda: isinstance(app.screen, FolderScreen))

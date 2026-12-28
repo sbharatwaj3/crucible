@@ -158,7 +158,7 @@ class DebriefScreen(Animated):
             for node in d.blocked_nodes:
                 why = "something it needs is missing" if d.escalated_nodes else "the limit for a project of this size was reached"
                 out.append(f"- **{self._title(node)}** was not started, because {why}.")
-            out.append(f"\nTo try those again: `warroom resume {d.run_id}`")
+            out.append(f"\nTo try those again: `crucible resume {d.run_id}`")
         if d.entry_kind is FEAT:
             out += ["## Where it is", f"On the branch `{d.final_branch}` in `{d.output_repo_path}`. Your own branch and files are untouched.",
                     "## Take it over", f"```\ngit merge {d.final_branch}\n```", "Or throw it away:", f"```\ngit branch -D {d.final_branch}\n```"]  # fmt: skip

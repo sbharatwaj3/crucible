@@ -1642,7 +1642,7 @@ async def test_the_debrief_never_claims_more_than_was_seen(shop):
     assert "No test has passed" in report.tests_line(result)
     assert s.store.list_runs()[0].status == "failed"
     text = (default_runs_dir() / result.run_id / "BUILD_DEBRIEF.md").read_text(encoding="utf-8")
-    assert "Mock run" in text and "warroom resume" in text and "Start it with" not in text
+    assert "Mock run" in text and "crucible resume" in text and "Start it with" not in text
 
 
 async def test_reports_do_not_contain_the_home_folder(shop, monkeypatch):

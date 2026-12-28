@@ -1,6 +1,6 @@
 # ruff: noqa: ASYNC240  (a script of its own: nothing else runs beside it)
 """Film the app for the README: the hero animation, the build, and crisp stills. The events come from the real engine and
-real git with the mock models, as in `warroom demo`; nothing is drawn by hand.
+real git with the mock models, as in `crucible demo`; nothing is drawn by hand.
 
     uv run --with pillow python scripts/film.py [--out docs/images] [--only hero,stills]
 """
@@ -13,6 +13,7 @@ import os
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
+from math import sin
 from pathlib import Path
 
 import capture_views as views
@@ -22,6 +23,10 @@ from crucible import settings
 from crucible.contracts import FAMILIES, ArenaEvent, ArenaMode
 from crucible.desk import Desk
 from crucible.tui import WarRoomApp
+from crucible.tui.arena_canvas import Canvas
+from crucible.tui.factory_canvas import light
+from crucible.tui.theme import THEMES
+from crucible.tui.wordmark import WIDTH, draw_wordmark
 
 FPS = 10
 SIZE = (134, 42)  # about the smallest window with the big layout, so that the words stay readable in a README
@@ -202,7 +207,7 @@ async def film(events, mode, kind, nth, after, seconds, speed, keys, size, expla
 
 async def home() -> Image.Image:
     """The home screen of somebody who has chosen a folder and has all three models."""
-    settings.save(settings.Settings(folder="~/Projects/War Room - projects", seen_home=True))
+    settings.save(settings.Settings(folder="~/Projects/Crucible - projects", seen_home=True))
     desk, clock = Desk(), views.Clock()
     desk.installed = lambda: list(FAMILIES)
     app = WarRoomApp(desk=desk, clock=clock)
@@ -212,6 +217,36 @@ async def home() -> Image.Image:
         app.tick()
         await pilot.pause()
         return picture(app, STILL)
+
+
+def banner(seconds: float = 6.0, dot: int = 14) -> list[Image.Image]:
+    """The name, cast, cooled and molten again. Drawn by the same code as on the home screen."""
+    wide, high, count = WIDTH + 14, 11, round(seconds * FPS)
+    frames = []
+    for i in range(count):
+        t = i / FPS
+        canvas = Canvas(wide, high)
+        canvas.clear(THEMES[W].bg)
+        light(canvas, [(26.5, 5.5, 34, 0xB5672E, 0.20 + 0.02 * sin(6.283 * 2 * t / seconds))], 0, high)
+        draw_wordmark(canvas, 7, 3, W, 20 + t, 1, min(t, max(0.0, (seconds - t) * 3)), 3)
+        frame = Image.new("RGB", (wide, high * 2))
+        for y in range(high):
+            for x in range(wide):
+                k = y * wide + x
+                for half, ink in ((0, canvas.fg[k] if canvas.ch[k] == "▀" else canvas.bg[k]), (1, canvas.bg[k])):
+                    frame.putpixel((x, y * 2 + half), (ink >> 16, ink >> 8 & 255, ink & 255))
+        frames.append(frame)
+    fade = 6  # its end runs into its beginning
+    for i in range(fade):
+        frames[count - fade + i] = Image.blend(frames[count - fade + i], frames[0], (i + 1) / (fade + 1))
+    mask = Image.new("L", (wide * dot, high * 2 * dot), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1), 22, fill=255)
+    out = []
+    for frame in frames:
+        big = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+        big.paste(frame.resize(mask.size, Image.NEAREST), (0, 0), mask)
+        out.append(big)
+    return out
 
 
 def _record(what: tuple[ArenaMode, str], keep: Path | None):
@@ -238,7 +273,7 @@ def main() -> None:
     args.add_argument("--only", help="names with commas; `stills` for all of them")
     opts = args.parse_args()
     opts.out.mkdir(parents=True, exist_ok=True)
-    chosen = set(opts.only.split(",")) if opts.only else {*FILMS, *STILLS, "home"}
+    chosen = set(opts.only.split(",")) if opts.only else {*FILMS, *STILLS, "home", "banner"}
     chosen |= {*STILLS, "home"} if "stills" in chosen else set()
     jobs, needed = [], set()
     for name in chosen & set(FILMS):
@@ -260,6 +295,8 @@ def main() -> None:
     if "home" in chosen:
         os.environ["CRUCIBLE_DB"] = str(Path(tempfile.mkdtemp()) / "home.db")
         asyncio.run(home()).quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(opts.out / "home.png", optimize=True)
+    if "banner" in chosen:
+        save(banner(), opts.out / "banner")
     for name in chosen & set(FILMS):
         frames = [f for who, _, scene in sorted(shot, key=lambda s: s[:2]) if who == name for f in scene]
         save(frames, opts.out / name)

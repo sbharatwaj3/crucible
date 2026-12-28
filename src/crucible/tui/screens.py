@@ -464,7 +464,7 @@ class QuitScreen(ModalScreen):
 
     def on_mount(self) -> None:
         if self.app.state.build:
-            self._say("Stop the build?", "Every model stops at once and uses nothing more of your plans. Parts that have joined are kept: `warroom resume` goes on from there.", True)
+            self._say("Stop the build?", "Every model stops at once and uses nothing more of your plans. Parts that have joined are kept: `crucible resume` goes on from there.", True)
         else:
             self._say("Stop the run?", "Every model stops at once and uses nothing more of your plans. What has been said so far is saved, but there is no winner.", True)
 

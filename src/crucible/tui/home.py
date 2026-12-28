@@ -19,7 +19,7 @@ from .floor import FLOORS
 from .floor_sample import LOOP, sample
 from .folder import FolderScreen
 from .icons import WIDTH, draw_emblem
-from .previews import CHARACTER, draw_preview, draw_wordmark
+from .previews import CHARACTER, draw_preview
 from .reveal import saved_in
 from .screens import Animated, PageScreen, hexes
 from .showcase import LEAST, Shown, draw_funnel, draw_picture, draw_steps
@@ -28,6 +28,8 @@ from .state import ease
 from .text import fit, wrap
 from .theme import NAMES, THEMES
 from .widgets import KeyLine, bar, right
+from .wordmark import ROWS, draw_wordmark
+from .wordmark import WIDTH as WIDTH_OF_NAME
 
 TAGLINE = "Several AIs argue about your question until one idea is left."
 MENU = (
@@ -50,6 +52,7 @@ class HomeView(CanvasView, can_focus=True):
     ]  # fmt: skip
     chosen = 0
     since = 0.0  # when it was chosen
+    opened = 0.0  # when the program was started, for the name to be cast once
     _rows: tuple[int, int, int] = (0, 3, 100)  # first row of the menu, rows per entry, its right edge
 
     def paint(self, c: Canvas) -> None:
@@ -62,11 +65,11 @@ class HomeView(CanvasView, can_focus=True):
     def _wide(self, c: Canvas) -> None:
         """A column on the left, and all the rest for the picture."""
         m = 4
-        scale = 2 if c.w >= 230 and c.h >= 52 else 1
-        wide = 92 if scale == 2 else 62
+        scale = 2 if c.w >= 280 and c.h >= 60 else 1
+        wide = max(62, WIDTH_OF_NAME * scale)
         top, foot = 2, c.h - 1
-        draw_wordmark(c, m, top, self.app.mode, self.app.now, scale)
-        y = top + 4 * scale + 1
+        self._cast_name(c, m, top, scale, 2)
+        y = top + ROWS * scale + 1
         for line in wrap(TAGLINE, wide, 2):
             c.text(m, y, line, THEMES[self.app.mode].text, attr=BOLD)
             y += 1
@@ -81,16 +84,20 @@ class HomeView(CanvasView, can_focus=True):
     def _narrow(self, c: Canvas) -> None:
         """One thing under the other, in the middle of what height there is."""
         m = 4
-        step = 2 if c.h >= 27 else 1
-        high = 12 + step * len(MENU)
+        step = 2 if c.h >= 29 else 1
+        high = 14 + step * len(MENU)
         below = c.h - high - 2 >= LEAST[1] and c.w - 2 * m >= LEAST[0]
         y = 1 if below or c.h < high + 2 else (c.h - high) // 2
-        draw_wordmark(c, m, y, self.app.mode, self.app.now)
-        c.text(m, y + 5, TAGLINE, THEMES[self.app.mode].text, attr=BOLD)
-        self._models(c, m, y + 7, c.w - 2 * m, False)
-        self._menu(c, m, y + 11, min(100, c.w - 2 * m), step)
+        self._cast_name(c, m, y, 1, 1)
+        c.text(m, y + ROWS + 1, TAGLINE, THEMES[self.app.mode].text, attr=BOLD)
+        self._models(c, m, y + ROWS + 3, c.w - 2 * m, False)
+        self._menu(c, m, y + ROWS + 7, min(100, c.w - 2 * m), step)
         if below:
             self._picture(c, m, y + high, c.w - 2 * m, c.h - y - high - 1)
+
+    def _cast_name(self, c: Canvas, x: int, y: int, scale: int, above: int) -> None:
+        age = 99.0 if self.app.still else self.app.now - self.opened
+        draw_wordmark(c, x, y, self.app.mode, self.app.now, scale, age, above)
 
     def _models(self, c: Canvas, x: int, y: int, w: int, big: bool) -> None:
         t, ready = THEMES[self.app.mode], self.app.ready
@@ -172,7 +179,7 @@ class HomeScreen(Animated):
             self.home.chosen = [key for key, _, _ in MENU].index("d")
             desk.settings.seen_home = True
             desk.save()
-        self.home.since = self.app.now
+        self.home.since = self.home.opened = self.app.now
         self.home.focus()
 
     def on_screen_resume(self) -> None:

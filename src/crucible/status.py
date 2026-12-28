@@ -36,7 +36,7 @@ def describe(store: Store, run_id: str) -> str:
     problems = [e.summary for e in events if e.event_type == "run_error"][-3:]
     lines += [f"Problem: {p}" for p in problems]
     if run.status != "running" and build and build.phase != "done":
-        lines.append(f"Go on with: warroom resume {run_id}")
+        lines.append(f"Go on with: crucible resume {run_id}")
     return "\n".join(lines)
 
 

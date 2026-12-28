@@ -1,4 +1,4 @@
-"""Small live tiles that show what each mode feels like, and the wordmark. Used by the brief builder."""
+"""Small live tiles that show what each mode feels like. Used by the brief builder."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from math import sin
 from crucible.contracts import ArenaMode
 
 from .arena_canvas import BOLD, STRIKE, UNDER, Canvas, mix
-from .lettering import BIG, banner_width, draw_banner
 from .melt import draw_melt
 from .stage_tribunal import draw_scale
 from .text import fit
@@ -94,18 +93,3 @@ def draw_preview(c: Canvas, x: int, y: int, w: int, h: int, mode: ArenaMode, now
         tile.bg = [mix(k, page, veil) for k in tile.bg]
     for row in range(h):
         c.paste(tile, row, 0, w, x, y + row)
-
-
-def draw_wordmark(c: Canvas, x: int, y: int, mode: ArenaMode, now: float, scale: int = 1) -> int:
-    """The name of the program with the melt showing through its letters. Returns its width."""
-    width = banner_width("CRUCIBLE", BIG, scale)
-    pool = Canvas(width + 12, 2 + 4 * scale)
-    pool.clear(THEMES[mode].bg)
-    draw_melt(pool, 0, 0, pool.w, pool.h, now, THEMES[mode].text, _burners(mode, 1.1))
-
-    def through(px: int, py: int) -> int:
-        i = ((py + 2) >> 1) * pool.w + px + 6
-        return pool.bg[i] if (py + 2) & 1 else pool.fg[i]
-
-    draw_banner(c, x, y * 2, "CRUCIBLE", through, BIG, scale)
-    return width

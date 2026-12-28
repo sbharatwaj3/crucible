@@ -161,7 +161,7 @@ def _open_points(build: Build, result: BuildDebrief) -> list[str]:
     for node_id in result.unreviewed_nodes:
         points.append(f"**{_line(build.plan.task(node_id).title)}** was joined without an attack, because no other model was available.")
     if result.escalated_nodes or result.blocked_nodes:
-        points.append(f"To try these again: `warroom resume {result.run_id}`")
+        points.append(f"To try these again: `crucible resume {result.run_id}`")
     known = [f"**{_line(build.plan.task(k.node_id).title)}**: {_line(k.text)}{' (nobody would notice)' if k.minor else ''}" for k in result.known_problems]
     words = known_words(result.known_problems)
     return [

@@ -1,16 +1,16 @@
 <div align="center">
 
-# CRUCIBLE
+<h1><img src="docs/images/banner.gif" alt="CRUCIBLE. The U is a melting pot: three streams run in, one for each model, and one runs out." width="100%"></h1>
 
 ### Claude, Gemini and GPT fight over your idea. The one that survives gets built.
 
-An AI war room in your terminal. Ask a question, watch three rival AIs attack each other's answers<br>
+Three rival AIs, one melting pot, in your terminal. Ask a question, watch them attack each other's answers<br>
 until one is left, then let them build it, with every part tested by a model that wants it to fail.
 
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![No API keys](https://img.shields.io/badge/API_keys-none_needed-10B981)
 ![Models](https://img.shields.io/badge/models-Claude_·_Gemini_·_GPT-E08A63)
-![Tests](https://img.shields.io/badge/tests-1%2C100%2B-06B6D4)
+![Tests](https://img.shields.io/badge/tests-1%2C200%2B-06B6D4)
 
 <img src="docs/images/hero.gif" alt="A debate from start to finish: the prompt is taken apart, the models research, attack each other's ideas, give up the weak ones and vote. The winner is unmasked, explained in plain words and built." width="100%">
 
@@ -44,7 +44,7 @@ irm https://raw.githubusercontent.com/sbharatwaj3/ai-agent-warroom/main/install.
 uv tool install git+https://github.com/sbharatwaj3/ai-agent-warroom && uv tool update-shell
 ```
 
-Open a new terminal and type **`warroom`**. It asks once where to keep everything it makes. Then press **`d`** for the demo.
+Open a new terminal and type **`crucible`**. It asks once where to keep everything it makes. Then press **`d`** for the demo.
 
 ![The home screen: the menu on the left, and on the right a live picture of what is chosen](docs/images/home.png)
 
@@ -114,7 +114,7 @@ If the winner is a program, `Enter` turns it into one. You see the plan first, a
 
 ![The plan before you say yes: the stages, who builds and attacks them, the size and its limit](docs/images/gate.png)
 
-It works in your own projects too. `warroom feat "export to CSV"` builds on a separate branch, and your files, your branch and your unsaved
+It works in your own projects too. `crucible feat "export to CSV"` builds on a separate branch, and your files, your branch and your unsaved
 work stay exactly as they are.
 
 ## Four rooms
@@ -165,10 +165,10 @@ To settle up, 3 payments:
 1. **Find an idea.** For a program, a business, an event, a gift, a game. It does not have to be software.
 2. **Rescue an idea you have.** Say what it is and what worries you, and ask for the version that works.
 3. **From idea to program.** Debate it, read the winner, press `Enter`.
-4. **Build something you have already decided on**, without a debate. `warroom build plan.md`, or `warroom build "a timer that ..."`
-5. **Add something to your project.** `warroom feat "a dark theme" --repo path/to/project`
-6. **Let it work overnight.** `warroom ship "a tool for ..." --auto-ship` does everything without asking.
-7. **Settle which model is best**, for you. `warroom history` keeps the score of who wins.
+4. **Build something you have already decided on**, without a debate. `crucible build plan.md`, or `crucible build "a timer that ..."`
+5. **Add something to your project.** `crucible feat "a dark theme" --repo path/to/project`
+6. **Let it work overnight.** `crucible ship "a tool for ..." --auto-ship` does everything without asking.
+7. **Settle which model is best**, for you. `crucible history` keeps the score of who wins.
 
 **A better prompt gets a better fight.** Describe a problem and not a product: "my friends and I never agree on where to eat" beats "a restaurant
 app". Say what you have already tried. Say what it must not be.
@@ -179,23 +179,23 @@ app". Say what you have already tried. Say what it must not be.
 <br>
 
 ```
-warroom                               the app, with everything in it
-warroom demo                          the demo, straight away
-warroom run "A better way to share a car" --models claude=opus,gemini
-warroom run "..." --models claude=opus,claude=sonnet,claude=haiku
-warroom run "..." --mode tribunal --constraint "Under 100 euros" --kill "Apps"
-warroom run "..." --headless          progress on stderr, the blueprint on stdout
-warroom ship "A tool for ..."         debate it, show the plan, build the winner
-warroom build plan.md --size full     build what you have decided on: quick, normal, full, or let it suggest one
-warroom build "A timer that ..." -y   the same in your own words, without asking you at the plan
-warroom ship --prompt-file idea.md    a long prompt comes from a file; `run` can do that too
-warroom status                        how it is going, in a few plain lines, from any other window
-warroom feat "Export to CSV"          something new in the project in this folder, on a branch of its own
-warroom resume                        go on with a build that was stopped
-warroom replay latest --speed 6       watch an old one again
-warroom history                       past debates, and which model wins most
-warroom folder                        where everything it makes is kept; add a path to change it
-warroom doctor --write-check          checks that every model answers and can change files
+crucible                              the app, with everything in it
+crucible demo                         the demo, straight away
+crucible run "A better way to share a car" --models claude=opus,gemini
+crucible run "..." --models claude=opus,claude=sonnet,claude=haiku
+crucible run "..." --mode tribunal --constraint "Under 100 euros" --kill "Apps"
+crucible run "..." --headless         progress on stderr, the blueprint on stdout
+crucible ship "A tool for ..."        debate it, show the plan, build the winner
+crucible build plan.md --size full    build what you have decided on: quick, normal, full, or let it suggest one
+crucible build "A timer that ..." -y  the same in your own words, without asking you at the plan
+crucible ship --prompt-file idea.md   a long prompt comes from a file; `run` can do that too
+crucible status                       how it is going, in a few plain lines, from any other window
+crucible feat "Export to CSV"         something new in the project in this folder, on a branch of its own
+crucible resume                       go on with a build that was stopped
+crucible replay latest --speed 6      watch an old one again
+crucible history                      past debates, and which model wins most
+crucible folder                       where everything it makes is kept; add a path to change it
+crucible doctor --write-check         checks that every model answers and can change files
 ```
 
 </details>
@@ -208,9 +208,9 @@ warroom doctor --write-check          checks that every model answers and can ch
 <br>
 
 Nothing on top of the plans you have. But it does use them: a debate takes 10 to 20 minutes and 12 to 18 long calls, a noticeable part of a five-hour
-limit. If you already know what you want, skip it: `warroom build` asks each other model once and starts.
+limit. If you already know what you want, skip it: `crucible build` asks each other model once and starts.
 
-A build has a limit for its size: 30, 90 or 240 minutes of models working. Then it stops, what is there works, and `warroom resume` goes on. At the end
+A build has a limit for its size: 30, 90 or 240 minutes of models working. Then it stops, what is there works, and `crucible resume` goes on. At the end
 you see what each model used, in minutes and tokens. `--models best` uses the strongest models for everything, and costs accordingly.
 
 </details>
@@ -232,7 +232,7 @@ stops only the picture.
 <br>
 
 In a debate the others carry on, and the screen says so. In a build another model goes on from the saved work. If all of them are out, the build says
-until when it waits and goes on by itself, and `warroom resume` picks up one that you stopped.
+until when it waits and goes on by itself, and `crucible resume` picks up one that you stopped.
 
 </details>
 
@@ -259,17 +259,17 @@ In a build they write code, and that code and its tests **run on your computer w
 
 <br>
 
-Into one folder that you choose. War Room asks the first time you start it, and suggests `War Room - projects` beside the projects you already have:
+Into one folder that you choose. Crucible asks the first time you start it, and suggests `Crucible - projects` beside the projects you already have:
 
 ```
-War Room - projects
+Crucible - projects
 ├─ porch-light          every program it builds gets a folder of its own
 ├─ bakery-orders
 └─ Debate results       one folder for each debate
 ```
 
-To change it later, press `f` on the home screen or type `warroom folder "D:/somewhere/else"`. What was made before stays where it is. If you
-work without a window and never chose, it is `warroom` in your home folder.
+To change it later, press `f` on the home screen or type `crucible folder "D:/somewhere/else"`. What was made before stays where it is. If you
+work without a window and never chose, it is `crucible` in your home folder.
 
 Each debate leaves four files:
 
@@ -312,7 +312,7 @@ is why you can switch rooms in the middle of an attack, and watch any old run ag
 
 ```
 git clone https://github.com/sbharatwaj3/ai-agent-warroom && cd ai-agent-warroom
-uv run warroom
+uv run crucible
 uv run pytest -n auto
 uv run ruff check .
 uv run --with pillow python scripts/film.py      the pictures and films on this page

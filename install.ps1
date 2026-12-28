@@ -1,4 +1,4 @@
-# Installs the `warroom` command for your user account, so that it works in any folder.
+# Installs the `crucible` command for your user account, so that it works in any folder.
 #   From a copy of this repository:  .\install.ps1
 #   Without one:  irm https://raw.githubusercontent.com/sbharatwaj3/ai-agent-warroom/main/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
@@ -30,8 +30,8 @@ foreach ($name in 'warroom', 'war', 'crucible') {
 if (($env:Path -split ';') -notcontains $bin) {
     uv tool update-shell
     Write-Host ''
-    Write-Host 'Done. Open a NEW terminal, then type:  warroom'
+    Write-Host 'Done. Open a NEW terminal, then type:  crucible'
 } else {
     Write-Host ''
-    Write-Host 'Done. Type:  warroom'
+    Write-Host 'Done. Type:  crucible'
 }

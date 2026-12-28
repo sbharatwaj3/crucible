@@ -237,7 +237,7 @@ async def test_the_limit_of_a_size_stops_the_build_and_resume_goes_on(shop, monk
     s.work = work
     result = await s.run()
     assert result.merged_nodes == [FOUNDATION] and result.blocked_nodes == [ASSEMBLY] and result.escalated_nodes == []
-    assert [e for e in s.of("run_error") if "limit for a quick project" in e.summary and "warroom resume" in e.summary]
+    assert [e for e in s.of("run_error") if "limit for a quick project" in e.summary and "crucible resume" in e.summary]
     result = await s.run(s.resumed())
     assert result.merged_nodes == [FOUNDATION, ASSEMBLY]  # going on is a new yes
 

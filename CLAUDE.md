@@ -1,16 +1,19 @@
 # CRUCIBLE — Agent Operating Rules
 
+The program is called **Crucible** and its command is `crucible`. It was "War Room" until 0.7: `warroom` still works, the repository still has that name,
+and "war room" is now only the name of one of the four rooms. Its name is drawn in one place, `tui/wordmark.py`, for the home screen and for the README banner.
+
 ## Architecture Invariants
 - `src/crucible/contracts/` is FROZEN after Wave 0. Wave 1 parallel agents MUST NOT edit `src/crucible/contracts/`, `pyproject.toml`, or sibling directories.
 - Blindness invariant: Prompts for Rounds 2, 3, and 4 MUST NEVER contain model names (`claude`, `gemini`, `gpt`, `agy`, `codex`) associated with any concept slot. Identities unmask ONLY after Round 4 tally completes.
 - Subprocess safety: NEVER pass `--bare` to `claude`; always scrub `ANTHROPIC_API_KEY` and `CLAUDECODE` from child envs; always inspect `is_error == true` on Claude's result JSON; always pipe large prompts via stdin/file to prevent Windows command-length errors.
-- Visual craft: All 4 modes (`warroom`, `tribunal`, `colosseum`, `studio`) must have genuinely distinct visual staging, typography, and layout hierarchy—verified via Wave 3 SVG screenshot inspection.
+- Visual craft: All 4 modes (`crucible`, `tribunal`, `colosseum`, `studio`) must have genuinely distinct visual staging, typography, and layout hierarchy—verified via Wave 3 SVG screenshot inspection.
 
 ## Verification Commands
 - Unit & E2E tests: `uv run pytest -v`
 - Lint: `uv run ruff check .`
-- CLI healthcheck: `uv run warroom doctor`
-- Demo, all rooms: `uv run warroom demo --mode warroom`
+- CLI healthcheck: `uv run crucible doctor`
+- Demo, all rooms: `uv run crucible demo --mode warroom`
 - Visual capture pass (Wave 3): `uv run python scripts/capture_views.py`
 
 ## Amendments (these win over the spec where they differ)
@@ -60,5 +63,5 @@
 - Tests we run on model-written code get an environment without anything that looks like a secret.
 
 ## v2 Verification Commands
-- Doctor (with write sandbox check): `uv run warroom doctor --write-check`
-- End-to-end mock demo (debate, build, attack): `uv run warroom ship "demo tool" --mock --auto-ship`
+- Doctor (with write sandbox check): `uv run crucible doctor --write-check`
+- End-to-end mock demo (debate, build, attack): `uv run crucible ship "demo tool" --mock --auto-ship`

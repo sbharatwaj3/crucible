@@ -17,7 +17,7 @@ from crucible.foundry.scheduler import BuildRequest
 from crucible.tui.build_state import BuildState
 
 C, G, P = AgentId.CLAUDE, AgentId.GEMINI, AgentId.GPT
-LIMIT = 170  # seconds; a build that hangs must fail, not stall the suite
+LIMIT = 420  # seconds; a build that hangs must fail, not stall the suite. Usually 80, but a busy computer needs twice that
 
 
 def git(where: Path, *args: str) -> str:

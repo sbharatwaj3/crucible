@@ -273,7 +273,7 @@ class FoundryScheduler:
             self._over = True
             self._steering.close()
             self._stream = _Stream(self.store, "", on_event, 0, 0)
-            summary = f"The run history cannot be written ({error}). Close other war room windows and try again."
+            summary = f"The run history cannot be written ({error}). Close other Crucible windows and try again."
             await self._stream.send_unrecorded("run_error", summary=summary, payload={"fatal": True})
             return
         self._stream = _Stream(self.store, self._run_id, on_event, self._last_seq, self._clock_ms)
@@ -298,7 +298,7 @@ class FoundryScheduler:
                 self._end("failed")
             except Exception as error:
                 log.exception("the build failed")
-                hint = f"What is joined so far is safe. Go on with: warroom resume {self._run_id}"
+                hint = f"What is joined so far is safe. Go on with: crucible resume {self._run_id}"
                 summary = f"The build broke ({type(error).__name__}: {error}). {hint}"
                 self._emit("run_error", summary=summary, payload={"fatal": True})
                 self._end("failed")
@@ -710,7 +710,7 @@ class FoundryScheduler:
             self._stopped = True
             self._warn(
                 f"The models have worked for {minutes:.0f} minutes, which is the limit for a {self.build.plan.size} project. "
-                f"Nothing new is begun. What is joined works; to go on: warroom resume {self._run_id}"
+                f"Nothing new is begun. What is joined works; to go on: crucible resume {self._run_id}"
             )
         return self._stopped
 

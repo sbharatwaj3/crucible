@@ -92,12 +92,12 @@ def test_history_export_and_replay_commands(tmp_path):
 def test_missing_runs_explain_themselves(command):
     result = runner.invoke(cli.app, command)
     assert result.exit_code == 1
-    assert "warroom run" in result.output and "Traceback" not in result.output
+    assert "crucible run" in result.output and "Traceback" not in result.output
 
 
 def test_empty_history_invites_a_first_run():
     result = runner.invoke(cli.app, ["history"])
-    assert result.exit_code == 0 and "warroom run" in result.output
+    assert result.exit_code == 0 and "crucible run" in result.output
 
 
 def test_blank_topic_is_a_usage_error():

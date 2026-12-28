@@ -452,7 +452,7 @@ async def test_a_debrief_is_honest_about_what_is_missing():
     state.debrief.unreviewed_nodes = ["presence"]
     page = DebriefScreen(state, 0).page()
     assert "The lamp** could not be finished" in page and "Everything together** was not started" in page
-    assert "warroom resume r1" in page and "Not attacked by anybody" in page and "Who is free" in page
+    assert "crucible resume r1" in page and "Not attacked by anybody" in page and "Who is free" in page
 
 
 async def test_a_feature_says_how_to_take_it_and_how_to_drop_it():

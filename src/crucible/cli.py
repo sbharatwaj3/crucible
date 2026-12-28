@@ -25,7 +25,7 @@ from .providers.catalog import model_label
 from .providers.registry import build_providers, run_doctor, run_write_check
 
 app = typer.Typer(
-    help="Several AIs argue about your question until one idea is left. Type just `warroom` to start.",
+    help="Several AIs argue about your question until one idea is left. Type just `crucible` to start.",
     invoke_without_command=True,
     add_completion=False,
     pretty_exceptions_show_locals=False,
@@ -98,7 +98,7 @@ def _window(start: str, mode: ArenaMode | None = None) -> None:
 def folder(
     path: Annotated[str | None, typer.Argument(help="The new folder. It is made if it is not there. Leave out to see the one in use.")] = None,
 ) -> None:
-    """Show or change where everything War Room makes is kept."""
+    """Show or change where everything Crucible makes is kept."""
     if path is None:
         typer.echo(settings.folder())
         return
@@ -116,9 +116,9 @@ def _keep_in(words: str) -> None:
 
 
 def _ask_where(window: bool, mock: bool) -> None:
-    """The home screen asks this too. Without a window nobody can answer, so what is made goes to ~/warroom."""
+    """The home screen asks this too. Without a window nobody can answer, so what is made goes to ~/crucible."""
     if window and not mock and not settings.asked():
-        typer.echo("Where should War Room keep everything it makes? Each program gets a folder of its own in there.")
+        typer.echo("Where should Crucible keep everything it makes? Each program gets a folder of its own in there.")
         _keep_in(typer.prompt("Folder", default=str(settings.suggestion())))
 
 
@@ -126,7 +126,7 @@ def _find_run(store: Store, run_id: str) -> str:
     try:
         return store.resolve_run_id(run_id)
     except LookupError as e:
-        typer.echo(f"{e} See `warroom history`, or start one with `warroom run`.", err=True)
+        typer.echo(f"{e} See `crucible history`, or start one with `crucible run`.", err=True)
         raise typer.Exit(1) from None
 
 
@@ -197,7 +197,7 @@ def run(
     window = sys.stdout.isatty() and not headless
     if brief is None:
         if not window:
-            typer.echo("Give a topic: warroom run \"your topic\" --headless", err=True)
+            typer.echo("Give a topic: crucible run \"your topic\" --headless", err=True)
             raise typer.Exit(2)
         _window("demo" if mock else "ask", mode)
         return
@@ -233,7 +233,7 @@ def _picks(models: str | None, mock: bool) -> list[registry.Pick]:
         picks = [registry.Pick(family, chosen.models.get(family), model_label(chosen.models.get(family)))
                  for family in registry.installed() if family not in chosen.off]
         if not picks:
-            typer.echo("No model is ready. Type `warroom` and open My models to see how to add one.", err=True)
+            typer.echo("No model is ready. Type `crucible` and open My models to see how to add one.", err=True)
             raise typer.Exit(1)
         picks = registry.fitting(picks) if chosen.fitting else registry.resolve(picks)
     typer.echo("Models: " + ", ".join(
@@ -245,7 +245,7 @@ def _headless(session: CrucibleEngine) -> None:
     try:
         asyncio.run(runtime.run_headless(session, Console(stderr=True)))
     except KeyboardInterrupt:
-        typer.echo("Stopped. What happened so far is saved; see `warroom history`.", err=True)
+        typer.echo("Stopped. What happened so far is saved; see `crucible history`.", err=True)
         raise typer.Exit(130) from None
     if session.result is None:
         raise typer.Exit(1)
@@ -275,7 +275,7 @@ def history() -> None:
     store.tidy()
     runs = store.list_runs()
     if not runs:
-        console.print("No runs yet. Start one with: warroom run \"your topic\"")
+        console.print("No runs yet. Start one with: crucible run \"your topic\"")
         return
     table = Table(Column("Run", no_wrap=True), "Topic", "Mode", "Champion", "Origin", box=None, pad_edge=False)
     for r in runs:
@@ -307,7 +307,7 @@ def status(run_id: RunId = "latest") -> None:
 @app.command()
 def export(
     run_id: RunId = "latest",
-    out: Annotated[Path | None, typer.Option(help="Folder to write into. Normally the one `warroom folder` names.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Folder to write into. Normally the one `crucible folder` names.")] = None,
 ) -> None:
     """Write a saved run's Markdown files again."""
     store = Store()
@@ -315,7 +315,7 @@ def export(
     try:
         folder = export_run(store, found, (out or default_runs_dir()) / found)
     except LookupError as e:
-        typer.echo(f"{e} Start a new one with `warroom run`.", err=True)
+        typer.echo(f"{e} Start a new one with `crucible run`.", err=True)
         raise typer.Exit(1) from None
     typer.echo(f"Saved to {folder}")
 
@@ -337,7 +337,7 @@ def ship(
     models: Models = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
-    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `warroom folder` says.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `crucible folder` says.")] = None,
     auto_ship: Yes = False,
     effort: Effort = "high",
     no_web: Annotated[bool, typer.Option("--no-web", help="Turn off live web research.")] = False,
@@ -381,7 +381,7 @@ def build(
     models: Models = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
-    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `warroom folder` says.")] = None,
+    out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `crucible folder` says.")] = None,
     effort: Effort = "high",
     timeout: Timeout = None,
     headless: Headless = False,
@@ -446,7 +446,7 @@ def resume(
     try:
         session = runtime.resume_foundry(run_id, picks=lambda: _picks(models, False), mode=mode, speed=speed if window else 0)
     except LookupError as e:
-        typer.echo(f"{e} See `warroom history`.", err=True)
+        typer.echo(f"{e} See `crucible history`.", err=True)
         raise typer.Exit(1) from None
     _play(session, window)
 
@@ -486,7 +486,7 @@ def _play(session: BuildSession, window: bool) -> None:
     try:
         asyncio.run(runtime.run_headless(session, Console(stderr=True)))
     except KeyboardInterrupt:
-        typer.echo("Stopped. Go on with: warroom resume", err=True)
+        typer.echo("Stopped. Go on with: crucible resume", err=True)
         raise typer.Exit(130) from None
     if (done := session.result) is None:
         raise typer.Exit(1)
@@ -503,7 +503,7 @@ def _play(session: BuildSession, window: bool) -> None:
     if known := [k for k in done.known_problems if not k.minor]:
         typer.echo(f"Known problems: {len(known)}, listed in BUILD_DEBRIEF.md")
     if not good:
-        typer.echo(f"Try those again with: warroom resume {done.run_id}")
+        typer.echo(f"Try those again with: crucible resume {done.run_id}")
         raise typer.Exit(1)
 
 

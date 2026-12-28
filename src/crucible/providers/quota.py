@@ -60,8 +60,8 @@ class QuotaManager:
         """Who may be asked, now or later."""
         alive = [a for a, s in self._states.items() if a not in avoid and s.status is not _OFFLINE]
         if not alive:
-            raise WorkshopError("No model is left that could do this. Run `warroom doctor` to see why, "
-                                "then `warroom resume latest`.")
+            raise WorkshopError("No model is left that could do this. Run `crucible doctor` to see why, "
+                                "then `crucible resume latest`.")
         families = {a.family for a in avoid}
         others = [a for a in alive if a.family not in families]
         return others if any(self._states[a].status is not _RESTING for a in others) else alive

@@ -165,7 +165,7 @@ async def record_build(mode: ArenaMode, feat: bool) -> list[ArenaEvent]:
 
         async def sink(event: ArenaEvent) -> None:
             if event.event_type == "run_completed":  # nobody's folders in a picture
-                event.payload["export_dir"] = f"~/warroom/{title.lower().replace(' ', '-')}"
+                event.payload["export_dir"] = f"~/crucible/{title.lower().replace(' ', '-')}"
             events.append(event)
             if event.event_type == "launch_gate_ready":
                 await session.decide(GateDecision(approved=True, duels=[]))

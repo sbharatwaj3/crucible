@@ -35,7 +35,7 @@ class FolderScreen(ModeScreen):
         desk = self.app.desk
         self.first = not desk.asked()
         with Vertical(id="where"):
-            yield Static("Where should War Room keep everything it makes?", classes="head")
+            yield Static("Where should Crucible keep everything it makes?", classes="head")
             yield Static("Programs it builds and the results of debates all go into this one folder. Change the path if you want another place.", classes="hint")
             yield Input(str(settings.suggestion() if self.first else desk.builds()), id="path", compact=True)
             yield Static(id="verdict")

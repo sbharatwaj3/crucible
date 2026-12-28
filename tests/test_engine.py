@@ -491,7 +491,7 @@ def test_run_ids_are_unique_readable_and_resolvable(store):
     assert store.resolve_run_id(other[:-1]) == other
     with pytest.raises(LookupError, match="more than one"):
         store.resolve_run_id("2")
-    with pytest.raises(LookupError, match="warroom history"):
+    with pytest.raises(LookupError, match="crucible history"):
         store.resolve_run_id("nope%")
 
 
@@ -1711,7 +1711,7 @@ async def test_two_failures_in_round_1_end_the_run_clearly(arena, store):
     a = await arena(claude=dead, gpt=dead).run()
     last = a.events[-1]
     assert (last.event_type, last.payload) == ("run_error", {"fatal": True})
-    assert "two" in last.summary and "warroom doctor" in last.summary
+    assert "two" in last.summary and "crucible doctor" in last.summary
     assert "Claude: not logged in" in last.summary and "GPT: not logged in" in last.summary
     assert a.engine.result is None
     run = store.list_runs()[0]
@@ -1959,7 +1959,7 @@ async def test_an_unwritable_runs_folder_does_not_lose_the_champion(arena, store
     a = await arena().run()
     assert a.events[-1].event_type == "run_completed"
     assert a.of("run_completed")[0].payload["export_dir"] == ""
-    assert "warroom export" in a.of("run_error")[0].summary
+    assert "crucible export" in a.of("run_error")[0].summary
     export_run(store, a.engine.result.run_id, tmp_path / "elsewhere")
 
 

@@ -12,7 +12,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from crucible.contracts import (
@@ -28,7 +28,7 @@ from crucible.contracts import (
 
 from .agy_cli import GeminiProvider
 from .base import child_env, resolve_command, scratch_home
-from .catalog import model_label, models
+from .catalog import everyday, model_label, models
 from .claude_cli import ClaudeProvider
 from .codex_cli import GptProvider
 from .mock_provider import MockProvider
@@ -44,6 +44,7 @@ class Pick:
     family: AgentId
     model: str | None = None
     label: str = ""
+    strongest: str | None = None  # called in for the hard jobs; None keeps to `model`
 
 
 def installed() -> list[AgentId]:
@@ -51,7 +52,9 @@ def installed() -> list[AgentId]:
 
 
 def parse_picks(text: str) -> list[Pick]:
-    """From "claude=opus,gemini". ValueError messages are for the user."""
+    """From "claude=opus,gemini", or "best" for the strongest of everybody. ValueError messages are for the user."""
+    if text.strip().lower() == "best":
+        return [Pick(f, best.id, best.label) for f in installed() for best in [models(f)[0]]]
     picks = []
     for part in filter(None, (p.strip() for p in text.split(","))):
         name, _, model = (p.strip() for p in part.partition("="))
@@ -98,6 +101,21 @@ def resolve(picks: Sequence[Pick]) -> list[Pick]:
     return out
 
 
+def fitting(picks: Sequence[Pick]) -> list[Pick]:
+    """Everyday models for everyday work, and the strongest of each family for what is hard. May ask a CLI."""
+    out = []
+    for pick in picks:
+        options = models(pick.family)
+        own = PROVIDERS[pick.family]
+        if not pick.model:
+            choice = everyday(options)
+            named = os.environ.get(own.model_env)
+            pick = Pick(pick.family, named or choice.id, model_label(named) if named else choice.label)
+        best = options[0].id
+        out.append(replace(pick, strongest=best if best != pick.model else None))
+    return out
+
+
 def build_providers(
     *, mock: bool = False, speed: float = 1.0, picks: Sequence[Pick] | None = None, gate: asyncio.Event | None = None
 ) -> dict[AgentId, AgentProvider]:
@@ -107,10 +125,13 @@ def build_providers(
             agent: MockProvider(agent, speed=speed, gate=gate, model_label=pick.label or MOCK_MODELS[agent.family])
             for agent, pick in table.items()
         }
-    return {
-        agent: PROVIDERS[agent.family](agent, pick.model, pick.label or model_label(pick.model))
-        for agent, pick in table.items()
-    }
+    out = {}
+    for agent, pick in table.items():
+        make = PROVIDERS[agent.family]
+        out[agent] = make(agent, pick.model, pick.label or model_label(pick.model))
+        if pick.strongest:
+            out[agent].stronger = make(agent, pick.strongest, model_label(pick.strongest))
+    return out
 
 
 async def run_doctor(providers: dict[AgentId, AgentProvider]) -> list[ProviderHealth]:

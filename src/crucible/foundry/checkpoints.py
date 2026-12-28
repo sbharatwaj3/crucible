@@ -19,6 +19,7 @@ from crucible.contracts import (
     PipelineEntryKind,
     ProviderQuotaState,
     RepoProfile,
+    Size,
     Spent,
     UserDirective,
     WorktreeTask,
@@ -57,10 +58,13 @@ class BuildRequest:
     duels: list[str] = field(default_factory=list)
     constraints: list[str] = field(default_factory=list)
     effort: str = "high"
-    timeout_seconds: int = 1200  # per turn of a model
+    timeout_seconds: int | None = None  # per turn of a model; None goes by the size
     auto_ship: bool = False
     mock: bool = False
     reports: Path | None = None  # normally with the debates
+    size: Size | None = None  # None: one model has a look and suggests it
+    council: bool = False  # nobody has debated this yet, so the others are asked once how they would do it
+    asked: str = ""  # what the user wrote before the debate, word for word
 
 
 class Build(BaseModel):
@@ -73,6 +77,7 @@ class Build(BaseModel):
     base: str = ""  # the commit the build started from
     plan: ExecutionPlan | None = None
     how_to_run: str = ""
+    size_why: str = ""  # what the one who suggested the size said
     constraints: list[str] = Field(default_factory=list)  # added at the gate
     directives: list[UserDirective] = Field(default_factory=list)
     targets: dict[int, str] = Field(default_factory=dict)  # directive id -> the only part it is about

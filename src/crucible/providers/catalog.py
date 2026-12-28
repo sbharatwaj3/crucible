@@ -81,6 +81,13 @@ def gemini_models() -> list[ModelOption]:
     return list(options.values())
 
 
+def everyday(options: list[ModelOption]) -> ModelOption:
+    """The one that does most work well for a fraction of what the first of the list costs. Every CLI lists its best first."""
+    current = [o for o in options[1:] if not re.search(r"previous|legacy", o.note, re.I)]
+    named = (o for o in current if re.search(r"\bfaster\b|everyday work", o.note, re.I))
+    return next(named, None) or (current or options)[0]
+
+
 def models(family: AgentId) -> list[ModelOption]:
     """Best guess first; never empty."""
     found = {

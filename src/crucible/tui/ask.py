@@ -14,8 +14,9 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.widgets import Button, ContentSwitcher, Label, Static, TextArea
 
-from crucible.contracts import FAMILIES, AgentId, AgentVisualState, ArenaMode, IdeationBrief
-from crucible.providers.catalog import ModelOption
+from crucible.contracts import FAMILIES, AgentId, AgentVisualState, ArenaMode, IdeationBrief, Size
+from crucible.foundry.sizes import SCALES
+from crucible.providers.catalog import ModelOption, everyday
 from crucible.providers.registry import Pick, describe
 
 from .arena_canvas import BOLD, Canvas, CanvasView
@@ -35,6 +36,12 @@ EFFORT_WORDS = {
     "high": "The usual choice.",
     "max": "The models think longest. Slow, and uses the most.",
 }
+SUGGEST = "suggest one"
+SIZE_NOTES = {SUGGEST: "One model looks at it first. You can change it at the plan."} | {
+    size: f"{s.words}. Asks after {s.minutes} minutes of work." for size, s in SCALES.items()
+}
+FITTING_NOTES = {"strongest model": "Called in for what is hard. Yours do the rest.",
+                 "same models": "Only what you picked, for everything."}  # fmt: skip
 # (what kind of question it is, its short form for the list, the prompt itself). They double as lessons: each one says what
 # was tried, what matters and what there is to work with.
 EXAMPLES = (
@@ -340,6 +347,22 @@ class AskScreen(Animated):
         with Horizontal(classes="field"):
             yield Label("Afterwards")
             yield Choice(tuple(notes), 0, notes, id="then")
+        yield from self.how_big()
+        yield from self.how_strong()
+
+    def how_big(self) -> ComposeResult:
+        with Horizontal(classes="field"):
+            yield Label("Size of a build")
+            yield Choice(tuple(SIZE_NOTES), 0, SIZE_NOTES, id="size")
+
+    def how_strong(self) -> ComposeResult:
+        with Horizontal(classes="field"):
+            yield Label("Hard parts")
+            yield Choice(tuple(FITTING_NOTES), 0 if self.app.desk.settings.fitting else 1, FITTING_NOTES, id="fitting")
+
+    def size_chosen(self) -> Size | None:
+        size = self.query_one("#size", Choice).value
+        return None if size == SUGGEST else size
 
     def on_mount(self) -> None:
         super().on_mount()
@@ -357,7 +380,8 @@ class AskScreen(Animated):
     def _offer(self, chair: Chair, options: list[ModelOption]) -> None:
         chair.options = options
         before = self.app.desk.settings.models.get(chair.family)
-        chair.index = next((i for i, option in enumerate(options) if before and option.id == before), 0)
+        first = options.index(everyday(options)) if self.app.desk.settings.fitting else 0
+        chair.index = next((i for i, option in enumerate(options) if before and option.id == before), first)
         self.changed()
         if self.step == 3:
             self._review()
@@ -505,11 +529,12 @@ class AskScreen(Animated):
         saved.off = [c.family for c in self.chairs if c.ready and not c.on]
         saved.models |= {c.family: c.option.id for c in self.chairs if c.option}
         saved.mode, saved.effort, saved.web = brief.mode, brief.effort, brief.web_research
+        saved.fitting = self.query_one("#fitting", Choice).index == 0
         self.app.desk.save()
 
     def launch(self) -> None:
         if self.query_one("#then", Choice).value == "build it":
-            self.app.start(self.brief(), self.picks(), build=True)
+            self.app.start(self.brief(), self.picks(), build=True, size=self.size_chosen())
         else:
             self.app.start(self.brief(), self.picks())
 

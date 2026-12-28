@@ -6,7 +6,7 @@ from __future__ import annotations
 from functools import lru_cache
 from math import exp, sin
 
-from crucible.contracts import AgentVisualState, ArenaMode, NodeStatus
+from crucible.contracts import STATUS_WORDS, AgentVisualState, ArenaMode, NodeStatus
 
 from .arena_canvas import BOLD, Canvas, mix
 from .build_state import FLOW, Part
@@ -78,11 +78,18 @@ def moving(f: Floor) -> bool:
 # --- where things stand -----------------------------------------------------------------------------
 
 
+def _gap(f: Floor, roomy: bool) -> int:
+    """Many stages in a row need the room for their names."""
+    if len(f.s.columns()) > 4:
+        return 3 if roomy else 2
+    return 9 if roomy else 5
+
+
 def _places(c: Canvas, m: int, y: int, h: int, f: Floor, roomy: bool) -> dict[str, tuple[int, int, int, int]]:
     columns = f.s.columns()
     pot = 20 if roomy else 9
-    gap = 9 if roomy else 5
     n = max(1, len(columns))
+    gap = _gap(f, roomy)
     w = min(34, (c.w - 2 * m - pot - gap * n) // n)
     out = {}
     for i, column in enumerate(columns):
@@ -146,7 +153,8 @@ def _mould(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> N
     basin, deep = y + 1, h - 2
     if deep > 0:
         _basin(c, x, basin, w, deep, part, f)
-    c.text(x, y + h - 1, fit(caption(f, part), w), status_ink(part, now, T))
+    words = caption(f, part)
+    c.text(x, y + h - 1, fit(words if cells(words) <= w else STATUS_WORDS[status], w), status_ink(part, now, T))
 
 
 def _basin(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> None:
@@ -251,7 +259,7 @@ def _channels(c: Canvas, m: int, y: int, h: int, f: Floor, boxes: dict, roomy: b
     now = f.now
     pot = 20 if roomy else 9
     high = min(h, 12 if roomy else 7)
-    gap = 9 if roomy else 5
+    gap = _gap(f, roomy)
     top = y + (h - high) // 2
     started = f.s.work_at if f.s.work_at is not None else now
     left = 1 - 0.55 * (f.s.counts(now)[0] / max(1, len(f.s.parts)))

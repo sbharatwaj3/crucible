@@ -22,7 +22,7 @@ from crucible.tui import WarRoomApp
 from crucible.tui import factory_canvas as shared
 from crucible.tui.arena_canvas import Canvas
 from crucible.tui.build_state import BuildState
-from crucible.tui.build_story import happening, step_of
+from crucible.tui.build_story import draw_strip, happening, step_of
 from crucible.tui.debrief_screen import DebriefScreen
 from crucible.tui.duel_panel import draw_duel
 from crucible.tui.factory_canvas import Floor
@@ -191,7 +191,7 @@ def test_every_room_draws_every_moment(mode, size):
 @pytest.mark.parametrize("mode", ArenaMode)
 def test_status_never_hangs_on_colour_alone(mode):
     assert "GPT attacks it" in painted(mode, 24)
-    assert "broken, fix 1 of 2" in painted(mode, 30)
+    assert "broken, fix 1 of 3" in painted(mode, 30)
     assert "joined" in painted(mode, 30)
     assert "waits for" in painted(mode, 30)
     assert "cross" in painted(mode, 30)  # why it broke, in words
@@ -229,6 +229,98 @@ def test_many_parts_and_one_model_still_fit():
             c = Canvas(*size)
             FLOORS[mode].draw(c, Floor(state, 18))
             assert "Extra" in text_of(c)
+
+
+def strip_of(state, now) -> str:
+    c = Canvas(160, 2)
+    draw_strip(c, Floor(state, now), THEMES[ArenaMode.WARROOM])
+    return text_of(c)
+
+
+def ended(**changes) -> BuildState:
+    """The script's build with another end."""
+    events = script()
+    state = BuildState()
+    for event in events:
+        if event.event_type == "build_completed":
+            event.payload["debrief"] |= changes.pop("debrief", {})
+            for node, status, reason in changes.pop("statuses", []):
+                payload = {"status": status, "bounce": 3, "max_bounces": 3, "builder": None, "reviewer": None, "files": 0, "reason": reason}
+                state.apply(ArenaEvent(timestamp_ms=event.timestamp_ms - 1, event_type="node_status", node_id=node, payload=payload), 80)
+        state.apply(event, event.timestamp_ms / 1000)
+    return state
+
+
+def test_a_build_that_failed_does_not_look_finished():
+    good = strip_of(ended(), 200)
+    assert good.count("✓") == 5 and "✗" not in good and "every test passes" in good
+    failed = ended(debrief={"blocked_nodes": ["assembly"], "escalated_nodes": ["lamp"]},
+                   statuses=[("lamp", "ESCALATED", "`npm` was not found."), ("assembly", "FAILED", "It needs The lamp.")])  # fmt: skip
+    text = strip_of(failed, 200)
+    assert text.count("✓") == 2 and "✗ Build and attack" in text and "5 Done" in text
+    assert "It stopped at The lamp: `npm` was not found." in text
+
+
+def test_a_build_that_reached_its_limit_says_so():
+    text = strip_of(ended(debrief={"blocked_nodes": ["assembly"]}, statuses=[("assembly", "PENDING", "")]), 200)
+    assert "✗" in text and "reached" not in text and "limit" in text and "go on with it later" in text
+
+
+def test_known_problems_are_told_at_the_end():
+    known = [{"node_id": "lamp", "text": "a click is lost", "minor": False}, {"node_id": "lamp", "text": "tiny", "minor": True}]
+    state = ended(debrief={"known_problems": known, "spent": [{"agent": "gpt", "model": "Sol", "ms": 120_000, "fresh": 5000, "cached": 0, "written": 1000}]})
+    assert "1 known problem is written down" in happening(Floor(state, 200))
+    state.mock = False
+    page = DebriefScreen(state, 0.0).page()
+    assert "**The lamp**: A click is lost" in page and "1 more that nobody would notice" in page and "| GPT Sol | 2 | 6k | 0k |" in page
+
+
+def test_a_wait_for_everybody_is_said_and_costs_no_drawing():
+    wait = ArenaEvent(timestamp_ms=60_000, event_type="build_waiting", payload={"agents": ["gpt"], "until_ms": 0},
+                      summary="Waiting for GPT until 00:37. Nothing else can go on; you can close this and resume later.")  # fmt: skip
+    state = BuildState()
+    for event in [*(e for e in script() if e.timestamp_ms < 60_000), wait]:
+        state.apply(event, event.timestamp_ms / 1000)
+    assert happening(Floor(state, 70)).startswith("Waiting for GPT until 00:37")
+    assert state.quiet(70) and not state_at(45).quiet(45)
+    assert state_at(45).quiet(45 + 120)  # and nothing is drawn for a model that thinks for minutes either
+    back = ArenaEvent(timestamp_ms=70_000, event_type="node_status", node_id="lamp", agent=P,
+                      payload={"status": "GAUNTLET", "bounce": 0, "max_bounces": 3, "builder": "claude", "reviewer": "gpt", "files": 1, "reason": ""})  # fmt: skip
+    state.apply(back, 70)
+    assert not state.waiting and not state.quiet(71)
+
+
+async def test_a_small_window_gets_the_same_in_words():
+    session = BuildScript([e for e in script() if e.timestamp_ms < 24_000], hold=True)
+    await session.decide(GateDecision(approved=True))
+    app = WarRoomApp(session, clock=FrozenClock(24))
+    async with app.run_test(size=(60, 16)) as pilot:
+        await settle(pilot, lambda: isinstance(app.screen, FloorScreen) and "Quiet hours" in seen(app))
+        app._time.t = 60
+        await settle(pilot, lambda: "1. Shared base: joined" in seen(app))
+        text = seen(app)
+        assert "1. Shared base: joined" in text and "needs a window" not in text
+
+
+async def test_another_size_can_be_asked_for_at_the_gate():
+    events = [e for e in script() if e.timestamp_ms < 8_000]
+    plan_, gate = events[1].payload["plan"], events[2].payload
+    plan_ |= {"size": "normal", "design": "Blue."}
+    gate |= {"size": "normal", "why": "A few features.", "minutes": 90}
+    session = BuildScript(events, hold=True)
+    app = WarRoomApp(session, clock=FrozenClock(10))
+    async with app.run_test(size=(160, 44)) as pilot:
+        await settle(pilot, lambda: isinstance(app.screen, LaunchGateScreen) and app.floor().s.gate_open)
+        text = seen(app)
+        assert "A normal project. A few features. It stops and asks when the models have worked for 90 minutes." in text
+        assert "plan it as a full project" in keys_of(app)
+        await pilot.press("z")
+        await settle(pilot, lambda: session.decision)
+        assert (session.decision.approved, session.decision.size) == (False, "full")
+        again = ArenaEvent(timestamp_ms=9_000, event_type="gate_decided", payload={"approved": False, "duels": [], "constraints": [], "size": "full"})
+        await app.event_sink(again)
+        await pilot.pause()
+        assert isinstance(app.screen, LaunchGateScreen) and app.floor().s.planned_at is None  # still here, and planning again
 
 
 # --- the duel ----------------------------------------------------------------------------------------
@@ -425,7 +517,7 @@ async def test_a_plan_from_a_file_can_be_ordered(size, tmp_path):
         await settle(pilot, lambda: app.screen.step == 1)
         await pilot.press("enter", "enter")
         await settle(pilot, lambda: "It ticks" in seen(app))
-        assert "Nothing is built before you have seen it" in " ".join(seen(app).split())
+        assert "Nothing is built before you have seen the plan" in " ".join(seen(app).split())
         await pilot.press("enter")
         await settle(pilot, lambda: desk.orders)
     kind, spec, kw = desk.orders[0]
@@ -463,7 +555,7 @@ async def test_the_demo_goes_on_with_a_build_when_asked():
     debate = tui_script.script()
 
     class Demo(PaperDesk):
-        def build_champion(self, blueprint, mode, demo=False):
+        def build_champion(self, blueprint, mode, demo=False, asked=""):
             assert demo and blueprint.codename
             return BuildScript(script())
 

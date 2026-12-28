@@ -13,7 +13,7 @@ from crucible.contracts import ArenaMode
 from . import floor_colosseum, floor_studio, floor_tribunal, floor_warroom
 from .arena_canvas import BOLD, Canvas, CanvasView
 from .build_state import Part, tests
-from .build_story import FLOOR_HELP, KEY_HELP, RULES_HELP
+from .build_story import FLOOR_HELP, KEY_HELP, RULES_HELP, happening
 from .duel_panel import draw_duel
 from .factory_canvas import Floor, caption, status_ink
 from .launch_gate import BuildStrip
@@ -96,6 +96,16 @@ def draw_part(c: Canvas, part: Part, f: Floor, t: Theme) -> None:
 class FloorView(CanvasView):
     SMALLEST = (80, 18)
 
+    def small(self, c: Canvas, t: Theme) -> None:
+        """No room for a room, so the same in words."""
+        f = self.app.floor()
+        y = 0
+        for line in wrap(f.s.fatal or happening(f), c.w - 2, 3):
+            c.text(1, y, line, t.accent)
+            y += 1
+        for n, part in enumerate(f.s.parts.values(), 1):
+            c.text(1, y + n, fit(f"{n}. {part.title}: {caption(f, part)}", c.w - 2), status_ink(part, f.now, t))
+
     def paint(self, canvas: Canvas) -> None:
         f, t = self.app.floor(), THEMES[self.app.mode]
         screen: FloorScreen = self.screen
@@ -150,7 +160,7 @@ class FloorScreen(Animated):
 
     def moving(self) -> bool:
         f = self.app.floor()
-        return not self.app.frozen and not f.s.fatal and FLOORS[self.app.mode].moving(f)
+        return not self.app.frozen and not f.s.fatal and not f.s.quiet(f.now) and FLOORS[self.app.mode].moving(f)
 
     def frame(self) -> None:
         super().frame()

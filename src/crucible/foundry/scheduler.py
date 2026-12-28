@@ -45,11 +45,14 @@ from crucible.contracts import (
     PipelineEntryKind,
     PlanDraft,
     ProofFailure,
+    Proposal,
     ProviderError,
     ProviderQuotaStatus,
     Quota,
     RoundKind,
+    SizeReading,
     Spent,
+    StagedDraft,
     UserDirective,
     WorkshopError,
     WorkspaceTurnResult,
@@ -60,18 +63,28 @@ from crucible.engine.steering import Reach, Steering, cancel_and_wait
 from crucible.engine.store import RunStatus, Store, default_runs_dir
 from crucible.engine.stream import EventStream
 from crucible.prompts import build as prompts
+from crucible.prompts import stages
 
 from . import architect, report
 from .checkpoints import Build, BuildRequest, Checkpoints
+from .look import PICTURE
 from .repo_mapper import IS_TEST, read_repo, read_source
-from .toolchain import check_new_folder, create_repository, git, new_profile
+from .sizes import Scale, scale
+from .toolchain import (
+    check_new_folder,
+    create_repository,
+    git,
+    keep_packages,
+    managed,
+    new_profile,
+    stacks_here,
+)
 
 __all__ = ["BuildRequest", "FoundryScheduler"]
 
 log = logging.getLogger(__name__)
 
 GRACE_SECONDS = 30  # in case a provider misses its own deadline
-MAX_TURNS = 80
 MAX_LIMITS = 12  # rate limits in a row on one piece of work
 SHORT_REST = 10 * 60_000  # milliseconds; a rival who is back this soon is waited for, a longer rest is not
 SHARED_LIMIT = 40_000  # characters of shared files in a prompt
@@ -181,6 +194,9 @@ class FoundryScheduler:
         self._gathering = asyncio.Lock()  # two duels collecting seats at once could wait for each other
         self._turns: Counter[AgentId] = Counter()
         self._suite: tuple[int, ProofFailure | None] | None = None  # the last run on the integration branch as it is
+        self._proposals: list[Proposal] | None = None  # how the others would do it; None until they have been asked
+        self._had = sum(s.ms for s in saved.spent) if saved else 0  # going on is a new yes, so it counts from here
+        self._stopped = False  # the limit of this size is reached, nothing new is begun
 
     @classmethod
     def resume(
@@ -215,7 +231,27 @@ class FoundryScheduler:
 
     def duel_order(self, task: WorktreeTask, rules: Sequence[UserDirective]) -> str:
         """What each side of a duel is told: the same as a single builder."""
-        return prompts.build(self.build.plan, task, rules, shared=self._shared(_Job(task, path=self._keeper.integration)))
+        job = _Job(task, path=self._keeper.integration)
+        if self.build.plan.design:
+            return self._stage_prompt(job, rules, "")
+        return prompts.build(self.build.plan, task, rules, shared=self._shared(job))
+
+    @property
+    def scale(self) -> Scale:
+        return scale(self.request.size)
+
+    @property
+    def turn_seconds(self) -> int:
+        return self.request.timeout_seconds or self.scale.turn
+
+    def _model(self, agent: AgentId, strong: bool) -> AgentProvider:
+        """The strongest model of the family, where that is worth it and the user left the choice to us."""
+        provider = self.providers[agent]
+        return getattr(provider, "stronger", None) or provider if strong else provider
+
+    def _effort(self, strong: bool) -> str:
+        """Long thinking is kept for what is hard; a large project is hard throughout."""
+        return self.request.effort if strong or not self.build.plan or self.build.plan.size in (None, "full") else "standard"
 
     # ------------------------------------------------------------ the session
 
@@ -355,7 +391,10 @@ class FoundryScheduler:
             await self._draw_plan()
         elif build.phase == "gate":
             self._show_plan()
-        if build.phase == "gate" and not await self._pass_gate():
+        yes: bool | None = True
+        while build.phase == "gate" and (yes := await self._pass_gate()) is None:
+            await self._draw_plan()  # in another size
+        if not yes:
             self._end("completed" if request.entry_kind is PipelineEntryKind.SHIP else "aborted")
             folder = self._reports()
             payload = {"export_dir": str(folder) if folder.is_dir() else "", "duration_ms": self._stream.now_ms()}
@@ -381,9 +420,11 @@ class FoundryScheduler:
         build, request = self.build, self.request
         draft = await self._steering.play(lambda restart: None, lambda directives, attempt: self._draft(directives))
         profile = build.profile or new_profile(_absolute(request.repo), draft.stack, draft.packages)
-        build.plan = architect.to_plan(
-            draft, run_id=self._run_id, kind=request.entry_kind, profile=profile, seats=self.agents, mode=self.mode
-        )
+        about = {"run_id": self._run_id, "kind": request.entry_kind, "profile": profile, "seats": self.agents, "mode": self.mode}
+        if isinstance(draft, StagedDraft):
+            build.plan = architect.staged_plan(draft, size=self.request.size or "normal", **about)
+        else:
+            build.plan = architect.to_plan(draft, **about)
         build.how_to_run = draft.how_to_run.strip()
         build.phase = "gate"
         unknown = architect.set_duels(build.plan, request.duels)
@@ -391,35 +432,83 @@ class FoundryScheduler:
         self._show_plan()
         self._report_unknown(unknown)
 
-    async def _draft(self, directives: list[UserDirective]) -> PlanDraft:
-        request, profile = self.request, self.build.profile
-        material: dict[str, Any] = {}
-        if profile:
-            source = await read_source(Path(profile.root_path), f"{request.title}\n{request.spec}")
-            material = {"profile": profile, "sources": source.files, "outline": source.outline}
+    async def _draft(self, directives: list[UserDirective]) -> architect.Draft:
+        request, profile, rules = self.request, self.build.profile, self._rules()
+        if not profile:
+            layout = {stack: stages.LAYOUT[stack] for stack in stacks_here()}  # before it costs anything
+            await self._size_up(rules)
+            if self._proposals is None:
+                self._proposals = await self._ask_around(rules) if request.council and self.scale.council else []
+            prompt = stages.plan(
+                request.title, request.spec, rules, stages=self.scale.stages, layout=layout, asked=request.asked, proposals=self._proposals
+            )
+            return await architect.draw_up(self._ask_architect, prompt, None, self.request.size, list(layout))
+        source = await read_source(Path(profile.root_path), f"{request.title}\n{request.spec}")
         prompt = prompts.plan(
-            kind=request.entry_kind, title=request.title, spec=request.spec, rules=self._rules(), **material
+            kind=request.entry_kind, title=request.title, spec=request.spec, rules=rules, profile=profile, sources=source.files, outline=source.outline
         )
         return await architect.draw_up(self._ask_architect, prompt, profile)
 
-    async def _ask_architect(self, prompt: str) -> PlanDraft:
-        """The first answer from anybody, Claude first. Whoever drew the plan also repairs it."""
-        limit, tried, limits = self.request.timeout_seconds, set(), 0
-        prefer = sorted(self.agents, key=lambda a: (a != self._architect, a.family != architect.AFFINITY["contracts"]))
+    async def _size_up(self, rules: list[UserDirective]) -> None:
+        """How big it is decides how much may be spent on it, so a cheap model has a look first."""
+        if self.request.size:
+            return
+        size, why = "normal", "Nobody could say how big it is, so it is taken for an ordinary one."
+        try:
+            prompt = stages.size_up(self.request.title, self.request.spec, rules)
+            reading = await self._ask(prompt, SizeReading, strong=False, effort="standard", doing="judging how big it is")
+            size, why = reading.size, _line(reading.why)
+        except WorkshopError as error:
+            self._warn(f"{why} ({error})")
+        self._set_size(size, why)
+
+    def _set_size(self, size: str, why: str) -> None:
+        self.request = self.build.request = dataclasses.replace(self.request, size=size)
+        self.build.size_why = why
+        self._save()
+
+    async def _ask_around(self, rules: list[UserDirective]) -> list[Proposal]:
+        """Everybody but the architect says once how they would do it. Nobody waits for somebody who is resting."""
+        others = [a for a in self._awake() if a.family != self._planners()[0].family]
+        prompt = stages.propose(self.request.title, self.request.spec, rules, self.request.asked)
+
+        async def ask(agent: AgentId) -> Proposal | None:
+            try:
+                return await self._ask(prompt, Proposal, strong=True, effort=self.request.effort, doing="thinking about how to build it", only=agent)
+            except WorkshopError as error:
+                log.info("no proposal from %s: %s", agent, error)
+                return None
+
+        return [p for p in await asyncio.gather(*(ask(a) for a in others)) if p]
+
+    def _planners(self) -> list[AgentId]:
+        """Claude first. Whoever drew the plan also repairs it."""
+        return sorted(self.agents, key=lambda a: (a != self._architect, a.family != architect.AFFINITY["contracts"]))
+
+    async def _ask_architect(self, prompt: str) -> architect.Draft:
+        model = PlanDraft if self.build.profile else StagedDraft
+        strong = "plan" in self.scale.strong
+        draft = await self._ask(prompt, model, strong=strong, effort=self.request.effort, doing="working out the stages" if model is StagedDraft else "working out the parts")
+        return draft
+
+    async def _ask[T](self, prompt: str, model: type[T], *, strong: bool, effort: str, doing: str, only: AgentId | None = None) -> T:
+        """The first answer from anybody, or from `only`."""
+        limit, tried, limits = self.turn_seconds, set(), 0
+        seats = [only] if only else self.agents
         while True:
-            agent = await self._borrow(prefer, tried)
+            agent = await self._borrow([only] if only else self._planners(), tried | (set(self.agents) - set(seats)))
             feed = partial(self._relay, agent, None)
             try:
                 working = AgentVisualState.THINKING
-                self._emit("agent_state", agent=agent, visual_state=working, summary="working out the parts")
+                self._emit("agent_state", agent=agent, visual_state=working, summary=doing)
                 async with asyncio.timeout(limit + GRACE_SECONDS):
-                    draft = await self.providers[agent].invoke_structured(
-                        prompt=prompt, response_model=PlanDraft, web_research=False, effort=self.request.effort,
-                        timeout_seconds=limit, on_event=feed,
+                    answer = await self._model(agent, strong).invoke_structured(
+                        prompt=prompt, response_model=model, web_research=False, effort=effort, timeout_seconds=limit, on_event=feed,
                     )  # fmt: skip
-                self._architect = agent
+                if model in (PlanDraft, StagedDraft):
+                    self._architect = agent
                 self._emit("agent_state", agent=agent, visual_state=AgentVisualState.DONE)
-                return draft
+                return answer
             except TimeoutError:
                 reason = f"no answer after {limit} seconds"
             except ProviderError as error:
@@ -429,30 +518,39 @@ class FoundryScheduler:
             limited = bool(_LIMIT_WORDS.search(reason)) and "no valid JSON" not in reason
             self._quota.note(WorkspaceTurnResult(agent=agent, ok=False, rate_limited=limited, error_message=reason))
             self._emit("agent_state", agent=agent, visual_state=AgentVisualState.ERROR, summary=reason)
-            self._warn(f"{AGENT_NAMES[agent]} could not draw up the plan: {reason}", agent=agent)
+            if not only:
+                self._warn(f"{AGENT_NAMES[agent]} could not draw up the plan: {reason}", agent=agent)
             limits += limited
-            if not limited:
+            if not limited or only:
                 tried.add(agent)
-            if tried >= set(self.agents) or limits > MAX_LIMITS:
+            if tried >= set(seats) or limits > MAX_LIMITS:
                 raise WorkshopError(f"No model could draw up a plan. The last one said: {reason}")
 
     def _show_plan(self) -> None:
         plan = self.build.plan
         parts = sum(t.role == "worker" for t in plan.tasks)
-        summary = f"{plan.project_name}: {parts} {'part' if parts == 1 else 'parts'}, then the assembly"
+        what = f"{len(plan.tasks)} stages" if plan.design else f"{parts} {'part' if parts == 1 else 'parts'}, then the assembly"
+        summary = f"{plan.project_name}: {what}"
         self._emit("plan_created", agent=self._architect, summary=summary, payload={"plan": plan.model_dump(mode="json")})
 
-    async def _pass_gate(self) -> bool:
+    async def _pass_gate(self) -> bool | None:
+        """None if it is to be planned again in another size."""
         build, plan = self.build, self.build.plan
         self._decision = asyncio.get_running_loop().create_future()
         calls = self._calls()
-        payload = {"packages": plan.packages, "calls": calls, "uncommitted_files": plan.repo.uncommitted_files}
+        payload = {"packages": plan.packages, "calls": calls, "uncommitted_files": plan.repo.uncommitted_files,
+                   "size": plan.size, "why": build.size_why, "minutes": self.scale.minutes if plan.size else 0}  # fmt: skip
         self._emit("launch_gate_ready", summary=f"Ready to build, in {calls[0]} to {calls[1]} turns of a model.", payload=payload)
         before = [t.node_id for t in plan.tasks if t.is_duel]
         try:
             decision = GateDecision(approved=True, duels=before) if self.request.auto_ship else await self._decision
         finally:
             self._decision = None
+        if decision.size and plan.size and decision.size != plan.size:
+            self._set_size(decision.size, "You chose this size.")
+            self._emit("gate_decided", summary=f"Planned again as a {decision.size} project.",
+                       payload={"approved": False, "duels": [], "constraints": [], "size": decision.size})  # fmt: skip
+            return None
         unknown = architect.set_duels(plan, decision.duels) if decision.approved else []
         duels = [t.node_id for t in plan.tasks if t.is_duel]
         rules = [c.strip() for c in decision.constraints if c.strip()]
@@ -584,6 +682,8 @@ class FoundryScheduler:
     def _ready(self) -> list[WorktreeTask]:
         """Parts that can start. Marks those that never will."""
         ready, plan = [], self.build.plan
+        if self._used_up():
+            return []
         for task in sorted(plan.tasks, key=lambda t: t.wave):
             if task.status is not NodeStatus.PENDING:
                 continue
@@ -594,6 +694,17 @@ class FoundryScheduler:
             elif all(t.status is NodeStatus.MERGED for t in needed):
                 ready.append(task)
         return ready
+
+    def _used_up(self) -> bool:
+        """Whether this project has had what one of its size may use."""
+        minutes = (sum(s.ms for s in self.build.spent) - self._had) / 60_000
+        if self.build.plan.size and minutes >= self.scale.minutes and not self._stopped:
+            self._stopped = True
+            self._warn(
+                f"The models have worked for {minutes:.0f} minutes, which is the limit for a {self.build.plan.size} project. "
+                f"Nothing new is begun. What is joined works; to go on: warroom resume {self._run_id}"
+            )
+        return self._stopped
 
     def _start_over(self, nodes: Collection[str]) -> None:
         build = self.build
@@ -623,6 +734,7 @@ class FoundryScheduler:
             self._status(task, NodeStatus.MERGED, reason="Nothing was needed here.")
             return
         job = _Job(task)
+        self.build.known = [k for k in self.build.known if k.node_id != task.node_id]  # of an earlier try
         outcome = await self._duel(job) if task.is_duel and not task.worktree_path else None
         if outcome:
             broken = outcome.open_failures
@@ -635,7 +747,7 @@ class FoundryScheduler:
             if problem is None:
                 return
             task.last_failure_summary = problem.text
-            if job.triaged:
+            if job.triaged and not problem.attacks:
                 self._give_up(task, problem)
                 return
             slips = task.bounce_count - job.answered
@@ -671,6 +783,11 @@ class FoundryScheduler:
         if noise:
             await _see_through(self._keeper.restore(job.name, noise))
         task.worktree_path, task.branch_name = job.path.as_posix(), self._keeper.branch(job.name)
+        if self.build.plan.design:
+            whole = "\n\n".join(filter(None, (self.request.title, self.request.spec, self.request.asked)))
+            _put_back(job.path / stages.REQUEST, whole.encode())
+            if taken := sorted(self._pictures().glob("*.png")):
+                _put_back(job.path / PICTURE, _read_bytes(taken[-1]))
         self._save()
 
     async def _write(self, job: _Job) -> _Problem | None:
@@ -769,7 +886,7 @@ class FoundryScheduler:
                 elif task.status is not status or failed or limits:
                     self._status(task, status, agent, reason)
                 before = _attack_files(job.path, self.build.plan.repo.attack_glob)
-                turn = await self._invoke(agent, job, await prompt())
+                turn = await self._invoke(agent, job, status, await prompt())
             finally:
                 self._quota.give_back(agent)
             self._quota.note(turn)
@@ -793,16 +910,20 @@ class FoundryScheduler:
             failed.add(agent)
             reason = f"{AGENT_NAMES[agent]} brought no result, so there is a second try."
 
-    async def _invoke(self, agent: AgentId, job: _Job, prompt: str) -> WorkspaceTurnResult:
+    async def _invoke(self, agent: AgentId, job: _Job, status: NodeStatus, prompt: str) -> WorkspaceTurnResult:
         """Raises only when it is cancelled."""
-        repo, limit = self.build.plan.repo, self.request.timeout_seconds
+        task, repo, limit = job.task, self.build.plan.repo, self.turn_seconds
         commands = [c for c in (repo.test_command, repo.lint_command) if c]
+        if self.build.plan.design:  # trying it out; whoever may run tests they wrote can run anything of theirs anyway
+            commands += [["node"], ["npm", "run"]] if repo.stack == "node" else [repo.test_command[:1]]
+        kind = "repair" if status is NodeStatus.BOUNCED else "hard" if task.high_risk else "simple"
+        strong = kind in self.scale.strong or status is NodeStatus.TRIAGE or (kind == "repair" and task.bounce_count > 1)
         try:
             async with asyncio.timeout(limit + GRACE_SECONDS):
-                turn = await self.providers[agent].invoke_workspace(
-                    cwd=str(job.path), prompt=prompt, owned_globs=job.task.owned_globs, max_turns=MAX_TURNS,
-                    timeout_seconds=limit, on_event=partial(self._relay, agent, job.task.node_id),
-                    effort=self.request.effort, commands=commands,
+                turn = await self._model(agent, strong).invoke_workspace(
+                    cwd=str(job.path), prompt=prompt, owned_globs=task.owned_globs, max_turns=self.scale.steps,
+                    timeout_seconds=limit, on_event=partial(self._relay, agent, task.node_id),
+                    effort=self._effort(strong), commands=commands,
                 )  # fmt: skip
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -829,8 +950,13 @@ class FoundryScheduler:
                 _put_back(job.path / name, before.get(name))
         changed = await self._keeper.changed(job.name)
         outside = self._keeper.outside(changed, [*task.owned_globs, attack_glob])
+        plan = self.build.plan
+        if plan.design:  # everything is the builder's, except what decides which packages are installed
+            outside = [*dict.fromkeys([*outside, *managed(changed)])]
         if outside:
             await _see_through(self._keeper.restore(job.name, outside))
+        if plan.design and plan.repo.stack == "node" and "package.json" in changed and keep_packages(job.path, plan.project_name, plan.packages):
+            outside.append("the packages in package.json")
         task.files_changed = await self._own_files(job)
         verb = "Repair" if task.bounce_count else "Build"
         sha = await _see_through(self._keeper.commit(job.name, f"{verb} {task.title}"))
@@ -842,12 +968,13 @@ class FoundryScheduler:
         """Our own run of everything in its folder, and of the program itself."""
         repo = self.build.plan.repo
         _, failure = await self._checker.own_tests(job.path, repo)
-        if failure and job.answered:
+        if failure and job.task.bounce_count:  # it has had a repair
             failure = await self._set_aside(job, failure)
         if failure:
             return _broken_by("Tests fail", [failure])
         if self.build.plan.start_check and (failure := await self._checker.starts(job.path, repo, self.build.plan.start_check)):
             return _broken_by("The tests pass, but", [failure])
+        self._keep_picture(job)
         return None
 
     async def _rival(self, job: _Job) -> _Problem | None:
@@ -866,30 +993,46 @@ class FoundryScheduler:
         return _broken_by("A rival broke it", verdict.proven_failures)
 
     async def _set_aside(self, job: _Job, failure: ProofFailure) -> ProofFailure | None:
-        """What a rival found has had its repair. What is left of it is written down and no longer holds anybody up.
-        Returns what fails without the rival's tests."""
-        task = job.task
-        proven = [f for v in self.build.verdicts if v.node_id == task.node_id for f in v.proven_failures]
-        proven += [f for d in self.build.duels if d.node_id == task.node_id for f in d.open_failures]
-        files = {f.reproducer_file: f for f in proven if f.reproducer_file and (job.path / f.reproducer_file).is_file()}
-        if not files:
+        """Rivals' tests that still fail after a repair are written down and no longer hold anybody up. That goes for the
+        ones of earlier stages too: what they ask for may be just what this stage had to change.
+        Returns what fails without them."""
+        path, repo = job.path, self.build.plan.repo
+        texts = _attack_files(path, repo.attack_glob)
+        if not texts:
             return failure
-        texts = {name: (job.path / name).read_bytes() for name in files}
-        for name in files:
-            _put_back(job.path / name, None)
-        _, left = await self._checker.own_tests(job.path, self.build.plan.repo)
-        if left:  # the repair broke something of its own, and that comes first
+        for name in texts:
+            _put_back(path / name, None)
+        _, left = await self._checker.own_tests(path, repo)
+        if left:  # it is not only them, and its own tests come first
             for name, text in texts.items():
-                _put_back(job.path / name, text)
+                _put_back(path / name, text)
             return left
-        await _see_through(self._keeper.commit(job.name, f"Set aside what is still open in {task.title}"))
-        found = {name for f in files.values() for name in f.failed}
-        open_ = [name for name in failure.failed if not found or name in found] or [f.root_cause_summary for f in files.values()]
-        self.build.known += [KnownProblem(node_id=task.node_id, text=_line(text)) for text in open_]
-        self._keep_tests(texts)
+        broken = dict(texts)
+        for name, text in texts.items() if len(texts) > 1 else ():  # keep those that hold
+            _put_back(path / name, text)
+            _, fails = await self._checker.own_tests(path, repo)
+            if fails:
+                _put_back(path / name, None)
+            else:
+                del broken[name]
+        await _see_through(self._keeper.commit(job.name, f"Set aside what is still open in {job.task.title}"))
+        open_ = failure.failed or [failure.root_cause_summary]
+        self.build.known += [KnownProblem(node_id=job.task.node_id, text=_line(text)) for text in open_]
+        self._keep_tests(broken)
         self._save()
-        self._warn(f"{task.title} goes on with a known problem: {_line(open_[0])}")
+        self._warn(f"{job.task.title} goes on with a known problem: {_line(open_[0])}")
         return None
+
+    def _keep_picture(self, job: _Job) -> None:
+        """How it looks after each stage, for the builder of the next one and for the user."""
+        if shown := _read_bytes(job.path / PICTURE):
+            try:
+                _put_back(self._pictures() / f"{job.task.wave + 1}-{job.task.node_id}.png", shown)
+            except OSError as error:
+                log.warning("could not keep the picture of a stage: %s", error)
+
+    def _pictures(self) -> Path:
+        return self._reports() / "screens"
 
     def _keep_tests(self, texts: Mapping[str, bytes]) -> None:
         """The tests that still fail are worth having for whoever repairs it one day."""
@@ -916,15 +1059,19 @@ class FoundryScheduler:
             if not self._soon(avoid):  # an attack is never worth hours of waiting
                 break
             try:
-                reviewer = await self._borrow(sorted(self.agents, key=self._turns.__getitem__), avoid)
+                order = sorted(self.agents, key=lambda a: (a != task.assigned_reviewer, self._turns[a]))
+                reviewer = await self._borrow(order, avoid)
             except WorkshopError:
                 break
             told: set[str] = set()
             try:
                 task.assigned_reviewer = reviewer
                 self._status(task, NodeStatus.GAUNTLET, reviewer, f"{AGENT_NAMES[reviewer]} is trying to break it.")
+                target = task
+                if self.build.plan.design:
+                    target = task.model_copy(update={"instructions": stages.everything(self.build.plan, task)})
                 verdict, turn = await self._checker.attack(
-                    task, job.path, repo, self.providers[reviewer], attempt=job.attempt,
+                    target, job.path, repo, self._model(reviewer, "attack" in self.scale.strong), attempt=job.attempt,
                     directives=self._rules(task), emit=self._listen(told),
                 )  # fmt: skip
             finally:
@@ -997,7 +1144,7 @@ class FoundryScheduler:
         task.worktree_path, task.branch_name = Path(outcome.winning_worktree).as_posix(), outcome.winning_branch
         job.name, job.path = outcome.winning_branch.rpartition("/")[2], Path(outcome.winning_worktree)
         job.authors.add(outcome.winner)
-        task.files_changed = await self._own_files(job)
+        await self._settle(job, _attack_files(job.path, self.build.plan.repo.attack_glob))  # the same limits as for any turn
         self._save()
         if "duel_winner" not in told:
             payload = {
@@ -1097,9 +1244,21 @@ class FoundryScheduler:
 
     async def _borrow(self, prefer: Sequence[AgentId], avoid: Collection[AgentId]) -> AgentId:
         order = [a for a in dict.fromkeys(prefer) if a in self.providers and a not in avoid]
+        if not self._awake(avoid):
+            self._tell_wait(avoid)
         agent = await self._quota.borrow(order, avoid)
         self._turns[agent] += 1
         return agent
+
+    def _tell_wait(self, avoid: Collection[AgentId]) -> None:
+        """A screen that stands still for hours has to say what for."""
+        resting = [s for s in self._quota.states() if s.status is ProviderQuotaStatus.COOLDOWN and s.agent not in avoid]
+        if not resting:
+            return
+        names, until = _listed([AGENT_NAMES[s.agent] for s in resting], "or"), min(s.cooldown_until_ms for s in resting)
+        when = f" until {time.strftime('%H:%M', time.localtime(until / 1000))}" if until else ""
+        summary = f"Waiting for {names}{when}. Nothing else can go on; you can close this and resume later."
+        self._emit("build_waiting", summary=summary, payload={"agents": [s.agent.value for s in resting], "until_ms": until})
 
     def _awake(self, besides: Collection[AgentId] = ()) -> list[AgentId]:
         return [s.agent for s in self._quota.states() if s.status in _AWAKE and s.agent not in besides]
@@ -1133,8 +1292,17 @@ class FoundryScheduler:
         build.delivered = sorted({*build.delivered, *(d.id for d in live)})
         return fixed + live
 
+    def _stage_prompt(self, job: _Job, rules: Sequence[UserDirective], begun: str) -> str:
+        known = [k.text for k in self.build.known if not k.minor and k.node_id != job.task.node_id]
+        return stages.stage(
+            self.build.plan, job.task, rules, how_to_run=self.build.how_to_run, attempt=job.attempt, begun=begun, known=known,
+            picture=(job.path / PICTURE).is_file(),
+        )  # fmt: skip
+
     def _first_prompt(self, job: _Job, begun: str) -> str:
         plan, task, rules = self.build.plan, job.task, self._rules(job.task)
+        if plan.design:
+            return self._stage_prompt(job, rules, begun)
         if task.node_id == FOUNDATION:
             return prompts.contracts(plan, task, rules, attempt=job.attempt, begun=begun)
         common = {"shared": self._shared(job), "attempt": job.attempt, "begun": begun}
@@ -1143,7 +1311,7 @@ class FoundryScheduler:
         return prompts.build(plan, task, rules, **common)
 
     def _shared(self, job: _Job) -> dict[str, str]:
-        if job.task.node_id == FOUNDATION:
+        if job.task.node_id == FOUNDATION or self.build.plan.design:
             return {}
         names = [f for f in self.build.plan.task(FOUNDATION).files_changed if not IS_TEST.search(f)]
         texts, room = {}, SHARED_LIMIT
@@ -1281,8 +1449,8 @@ def _line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _listed(names: Sequence[str]) -> str:
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+def _listed(names: Sequence[str], word: str = "and") -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} {word} {names[-1]}"
 
 
 def _absolute(path: Path) -> Path:
@@ -1302,6 +1470,13 @@ def _read_texts(root: Path, names: Sequence[str]) -> dict[str, str]:
 def _attack_files(root: Path, glob: str) -> dict[str, bytes]:
     """The rivals' tests as they are now. Nobody but a rival may write one."""
     return {f.relative_to(root).as_posix(): f.read_bytes() for f in root.glob(glob) if f.is_file()}
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
 
 
 def _put_back(path: Path, content: bytes | None) -> None:

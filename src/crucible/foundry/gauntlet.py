@@ -162,7 +162,9 @@ class GauntletEngine:
             raise WorkshopError(f"{AGENT_NAMES[agent]} cannot review its own part.")
         path = Path(path)
         file = _free_name(path, profile, task.node_id, str(attempt))
-        built = await self._keeper.changed(await self._keeper.name_of(path))
+        # One builder for everything means that everything can be attacked, not only what this stage added.
+        whole = task.owned_globs == ["**"]
+        built = [] if whole else await self._keeper.changed(await self._keeper.name_of(path))
         turn, meddled = await self._write_attack(task, path, profile, reviewer, file, attempt, directives, emit, built)
         verdict = GauntletVerdict(node_id=task.node_id, builder=task.assigned_builder, reviewer=agent, attempt=attempt,
                                   passed=False, reviewer_summary=turn.summary)

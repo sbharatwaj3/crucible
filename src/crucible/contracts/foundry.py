@@ -313,6 +313,6 @@ class StagedDraft(BaseModel):
     stack: Literal["python", "node"]
     packages: list[str] = Field(description="Third-party packages that are really needed. Prefer none.")
     design: str = Field(description="What holds for every stage: structure, data, look, rules, and what is left out.")
-    stages: list[StageDraft] = Field(min_length=1, max_length=8)
+    stages: list[StageDraft] = Field(min_length=2, max_length=8)
     how_to_run: str = Field(description="The one command that starts the finished thing.")
     start_check: str = Field(description="The same start for an automatic check: it opens no window or browser.")

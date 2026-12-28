@@ -20,6 +20,7 @@ from crucible.contracts import (
     ReplayPort,
     RoundKind,
     RunSession,
+    Size,
 )
 
 from .ask import AskScreen
@@ -190,9 +191,9 @@ class WarRoomApp(App):
         gate.set()
         self.begin(self.desk.demo(self.mode, gate), gate)
 
-    def start(self, brief: IdeationBrief, picks: Sequence[Pick], build: bool = False) -> None:
+    def start(self, brief: IdeationBrief, picks: Sequence[Pick], build: bool = False, size: Size | None = None) -> None:
         """Whatever the desk raises is for the caller to show."""
-        self.begin(self.desk.start(brief, picks, build=True) if build else self.desk.start(brief, picks))
+        self.begin(self.desk.start(brief, picks, build=True, size=size) if build else self.desk.start(brief, picks))
 
     def begin(self, session: RunSession, gate: asyncio.Event | None = None) -> None:
         self.session, self.gate = session, gate
@@ -323,6 +324,8 @@ class WarRoomApp(App):
         reading = isinstance(self.screen, RevealScreen)
         if kind == "build_started" and not state.unmasked:
             self.show_build()
+        elif kind == "gate_decided" and event.payload.get("size"):
+            pass  # it is planned again, and the gate shows that
         elif kind == "gate_decided" and not event.payload["approved"]:
             if state.unmasked:
                 self.show_reveal(again=True)
@@ -353,7 +356,7 @@ class WarRoomApp(App):
             return
         try:
             blueprint = ChampionBlueprint.model_validate(self.state.unmasked["blueprint"])
-            session = self.desk.build_champion(blueprint, self.mode, demo=self.state.mock)
+            session = self.desk.build_champion(blueprint, self.mode, demo=self.state.mock, asked=self.state.asked)
         except Exception as error:  # no model ready, say: stay with the idea and tell why
             self.notify(f"Could not start: {error}", severity="error", markup=False)
             return

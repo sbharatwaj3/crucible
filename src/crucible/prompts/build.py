@@ -359,6 +359,8 @@ def _head(kind: str, task: WorktreeTask, attempt: int) -> str:
 
 
 def _project(plan: ExecutionPlan, task: WorktreeTask) -> str:
+    if plan.design:
+        return f"## The project\n\n{plan.summary}\n\nIts design:\n\n{_quote(plan.design)}"
     others = [f"{t.title}: {t.blurb}" for t in plan.tasks if t.node_id not in (task.node_id, FOUNDATION, ASSEMBLY)]
     return _join(
         f"## The project\n\n{plan.summary}",
@@ -372,7 +374,9 @@ def _assignment(task: WorktreeTask) -> str:
         f"## The part: {task.title}",
         task.instructions.strip(),
         f"It is done when all of this is true:\n\n{checks}" if checks else "",
-        "Its files, tests included:\n\n" + "\n".join(f"- `{glob}`" for glob in task.owned_globs),
+        "All files of the project are yours, except lock files, `pyproject.toml` and the packages in `package.json`."
+        if task.owned_globs == ["**"]
+        else "Its files, tests included:\n\n" + "\n".join(f"- `{glob}`" for glob in task.owned_globs),
     )
 
 
@@ -390,7 +394,10 @@ def _commands(plan: ExecutionPlan) -> str:
         lines.append(f"- One file: `{' '.join(repo.test_command)} tests/test_example.py`")
     if repo.lint_command:
         lines.append(f"- Style check: `{' '.join(repo.lint_command)}`")
-    return "## Commands you may run\n\nThese and no others, from the main folder, spelled exactly like this:\n\n" + "\n".join(lines)
+    text = "## Commands you may run\n\nThese and no others, from the main folder, spelled exactly like this:\n\n" + "\n".join(lines)
+    if plan.design:
+        text += "\n- To try things out: " + ("`node <file>` and `npm run <script>`" if repo.stack == "node" else f"`{repo.test_command[0]} <file>`")
+    return text
 
 
 def _rules(rules: Sequence[UserDirective]) -> str:

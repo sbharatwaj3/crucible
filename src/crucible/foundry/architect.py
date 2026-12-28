@@ -18,12 +18,16 @@ from crucible.contracts import (
     PipelineEntryKind,
     PlanDraft,
     RepoProfile,
+    Size,
+    StagedDraft,
     WorkshopError,
     WorktreeTask,
 )
 from crucible.engine.exports import slugify
 from crucible.prompts import build as prompts
 
+from .look import split
+from .sizes import scale
 from .toolchain import LOCK_FILES, TOOLCHAIN_FILES, new_profile
 
 _ID = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
@@ -46,15 +50,20 @@ AFFINITY = {
 }
 
 
-async def draw_up(
-    ask: Callable[[str], Awaitable[PlanDraft]], prompt: str, profile: RepoProfile | None
-) -> PlanDraft:
+type Draft = PlanDraft | StagedDraft
+
+
+async def draw_up(ask: Callable[[str], Awaitable[Draft]], prompt: str, profile: RepoProfile | None, size: Size | None = None, stacks: Sequence[str] = ()) -> Draft:
     """A sound draft, after at most one repair. `profile` is the existing repository, None for a new one."""
+
+    def wrong(draft: Draft) -> list[str]:
+        return stage_problems(draft, size, stacks) if isinstance(draft, StagedDraft) else problems(draft, profile)
+
     draft = await ask(prompt)
-    if not (reasons := problems(draft, profile)):
+    if not (reasons := wrong(draft)):
         return draft
     draft = await ask(prompts.repair(prompt, reasons))
-    if reasons := problems(draft, profile):
+    if reasons := wrong(draft):
         raise WorkshopError(f"The plan could not be used, even after a second try: {reasons[0]} Try again, or describe it more simply.")
     return draft
 
@@ -98,6 +107,44 @@ def problems(draft: PlanDraft, profile: RepoProfile | None) -> list[str]:
     if assembly and not draft.assembly_instructions.strip():
         out.append("The assembly has no instructions.")
     return out + _package_problems(draft, profile)
+
+
+def stage_problems(draft: StagedDraft, size: Size | None, stacks: Sequence[str] = ()) -> list[str]:
+    out = [f"`stack` has to be {' or '.join(stacks)}: nothing else is installed here."] if stacks and draft.stack not in stacks else []
+    if len(draft.stages) > (most := scale(size).most):
+        out.append(f"There are {len(draft.stages)} stages. For a project of this size {most} is the most.")
+    out += [f"The stage {s.title!r} has no instructions." for s in draft.stages if not s.instructions.strip()]
+    if not draft.design.strip():
+        out.append("`design` is empty.")
+    profile = new_profile(Path("."), draft.stack, [])
+    for field in ("how_to_run", "start_check"):
+        try:
+            split(getattr(draft, field), profile)
+        except ValueError as error:
+            out.append(f"`{field}` cannot be used: {error}.")
+    return out + _package_problems(draft, None)
+
+
+def staged_plan(
+    draft: StagedDraft, *, run_id: str, kind: PipelineEntryKind, profile: RepoProfile, seats: Sequence[AgentId], size: Size,
+    mode: ArenaMode = ArenaMode.WARROOM,
+) -> ExecutionPlan:  # fmt: skip
+    """One builder for everything, one stage after the other, and a rival who looks at what is risky and at the whole."""
+    people = _Crew(seats).pick("contracts")
+    last = len(draft.stages) - 1
+    names = [FOUNDATION, *(f"stage-{n}" for n in range(2, last + 1)), ASSEMBLY]
+    tasks = [
+        WorktreeTask(
+            node_id=names[n], title=stage.title, wave=n, role="integration" if n == last else "worker", depends_on=names[max(0, n - 1) : n],
+            owned_globs=["**"], instructions=stage.instructions, acceptance_checks=stage.acceptance_checks, blurb=stage.blurb,
+            high_risk=stage.hard, attacked=n == last or (stage.hard and size != "quick"), **people,
+        )
+        for n, stage in enumerate(draft.stages)
+    ]  # fmt: skip
+    return ExecutionPlan(
+        run_id=run_id, entry_kind=kind, project_name=slugify(draft.project_name), summary=draft.summary, repo=profile, tasks=tasks,
+        mode=mode, packages=draft.packages, size=size, design=draft.design, start_check=draft.start_check.strip(),
+    )  # fmt: skip
 
 
 def to_plan(
@@ -241,7 +288,7 @@ def _file_problems(glob: str, attack: str, new_stack: str) -> list[str]:
     return []
 
 
-def _package_problems(draft: PlanDraft, profile: RepoProfile | None) -> list[str]:
+def _package_problems(draft: Draft, profile: RepoProfile | None) -> list[str]:
     if profile:
         return ["This build cannot install packages into an existing repository. `packages` must be empty."] if draft.packages else []
     out = []

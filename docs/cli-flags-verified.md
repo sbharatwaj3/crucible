@@ -101,6 +101,8 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 - `--max-turns` works although `--help` does not list it.
 - Its Bash eats backslashes: give it `.venv/Scripts/python.exe`, with forward slashes, on Windows too.
 - The allowed test command runs **outside any sandbox**, as does our own run of it.
+- In a staged build `Bash(node:*)` and `Bash(npm run:*)` (or the project's own python) are allowed too, so that the builder can try the program out.
+  That is no wider in effect: a test it wrote could already run anything of its own. `npm install` stays refused.
 
 ### Codex
 

@@ -58,13 +58,11 @@ COMMON = {
 BUILD = {
     "9a_planning": ("build_started", 0, 3.0, []),
     "9b_gate": ("launch_gate_ready", 0, 4.0, []),
-    "9c_building": ("node_tool_activity", 14, 0.3, ["v"]),
+    "9c_building": ("node_tool_activity", 14, 0.3, []),
     "9d_attack": ("strike", 1, 0.45, []),
-    "9e_broken": ("broken", 0, 2.4, ["v"]),
-    "9f_duel_build": ("node_tool_activity", 34, 0.3, []),
-    "9g_duel_matrix": ("duel_cell_result", 6, 0.5, []),
-    "9h_duel_winner": ("duel_winner", 0, 3.5, []),
-    "9i_one_part": ("broken", 0, 3.0, ["v", "right", "right", "right"]),
+    "9e_broken": ("broken", 0, 2.4, []),
+    "9f_late_stage": ("node_tool_activity", 60, 0.3, []),
+    "9i_one_part": ("broken", 0, 3.0, ["right", "right", "right"]),
     "9j_finished": ("build_completed", 0, 2.6, []),
     "9k_debrief": ("run_completed", 0, 14.0, []),
 }
@@ -94,6 +92,8 @@ MOMENTS[ArenaMode.WARROOM] |= {
     "ask3": ("", 0, 2.0, ["a", "x", *["enter"] * 2]),
     "ask4": ("", 0, 2.0, ["a", "x", *["enter"] * 3]),
     "models": ("", 0, 2.0, ["m"]),
+    "order1": ("", 0, 2.0, ["b"]),
+    "order4": ("", 0, 2.0, ["b", "tab", "tab", "x", *["enter"] * 3]),
     "help": ("attack_beam", 4, 0.9, ["question_mark"]),
     "4d_graveyard": ("concept_killed", 2, 3.0, ["g"]),
     "4e_transcript": ("concept_killed", 2, 3.0, ["t"]),
@@ -168,7 +168,7 @@ async def record_build(mode: ArenaMode, feat: bool) -> list[ArenaEvent]:
                 event.payload["export_dir"] = f"~/warroom/{title.lower().replace(' ', '-')}"
             events.append(event)
             if event.event_type == "launch_gate_ready":
-                await session.decide(GateDecision(approved=True, duels=[] if feat else ["overlap"]))
+                await session.decide(GateDecision(approved=True, duels=[]))
 
         await session.run(sink)
         real = root.as_posix()
@@ -230,6 +230,7 @@ async def capture(
 
 def _capture(job: tuple) -> Path:
     os.environ["CRUCIBLE_DB"] = str(Path(tempfile.mkdtemp()) / "views.db")  # nobody's real settings
+    os.environ["CRUCIBLE_RUNS"] = tempfile.mkdtemp()  # or the first screen would be the question where to keep things
     return asyncio.run(capture(*job))
 
 

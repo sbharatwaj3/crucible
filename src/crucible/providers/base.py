@@ -479,6 +479,7 @@ class CliProvider:
         self.agent_id = seat or type(self).agent_id
         self.model = model or os.environ.get(self.model_env) or self.default_model
         self.model_label = model_label
+        self.stronger: CliProvider | None = None  # the same family's best model, for the hard jobs, if the user left that to us
 
     def build_command(
         self, files: Path, schema: dict, *, web_research: bool, effort: str

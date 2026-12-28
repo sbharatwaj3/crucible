@@ -259,7 +259,7 @@ def _grow(old: str, new: str, limit: int) -> str:
 
 class ArenaState:
     def __init__(self) -> None:
-        self.topic = ""
+        self.topic = self.asked = ""  # the second is word for word
         self.mock = False
         self.brief: dict = {}  # everything the user filled in
         self.reading: dict | None = None  # how one model read it
@@ -412,6 +412,7 @@ class ArenaState:
         self.last_ms, self.last_at = ms, now
         self.run_id = p.get("run_id", "")
         self.topic, self.mock, self.recorded_mode = clean(p["topic"]), p["mock"], ArenaMode(p["mode"])
+        self.asked = p["topic"]
         versions = p.get("models", {})
         self.agents = {AgentId(a): Agent(AgentId(a), since=now, model=versions.get(a, "")) for a in p["agents"]}
         self.brief, self.began = p["brief"], now

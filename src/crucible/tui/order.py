@@ -17,7 +17,7 @@ from .screens import hexes
 from .stages import MODE_NAMES
 from .text import wrap
 
-PLAN, PROJECT = "a plan I have", "something new in my project"
+PLAN, PROJECT = "a program", "something new in my project"
 NOTES = {
     PLAN: "In a new folder.",
     PROJECT: "On its own branch.",
@@ -38,10 +38,11 @@ class OrderScreen(AskScreen):
             yield Label("File or folder")
             yield Input(placeholder="a plan as a text file, or the folder of your project", id="place", compact=True)
         yield PromptBox(placeholder="Or write it here: what it should do, for whom, and what matters most.", id="topic", compact=True)
+        yield from self.how_big()
         yield Static("No idea yet? Go back and ask a question first: the winner of a debate can be built with one key.", classes="hint")
 
     def afterwards(self) -> ComposeResult:
-        yield from ()
+        yield from self.how_strong()
 
     def keys(self) -> list[tuple[str, str]]:
         if self.step:
@@ -49,7 +50,7 @@ class OrderScreen(AskScreen):
         here = self.focused.id if self.focused else ""
         if here == "topic":
             return [("Enter", "next step"), ("Ctrl+J", "new line"), ("Tab", "next field"), ("Esc", "back")]
-        change = [("← →", "change")] if here == "kind" else []
+        change = [("← →", "change")] if here in ("kind", "size") else []
         return [*change, ("Tab", "next field"), ("Ctrl+S", "next step"), ("Esc", "back")]
 
     def on_input_submitted(self) -> None:
@@ -98,7 +99,11 @@ class OrderScreen(AskScreen):
                 out.append(row + "\n", ink)
         if len(names) == 1:
             out.append("With only one model, copies of it build and attack. That finds less than a real rival.\n", ink)
-        out.append("\nFirst one model makes a plan of the parts. Nothing is built before you have seen it and said yes.", dim)
+        if not self.for_project:
+            size = self.query_one("#size", Choice)
+            out.append(f"Size: {size.value}. {size.notes[size.value]}\n", ink)
+            out.append("\nIt is not debated. The other models say once how they would build it, then one makes the plan.", dim)
+        out.append("\nNothing is built before you have seen the plan and said yes.", dim)
         self.query_one("#summary", Static).update(out)
         self.query_one("#prompt", Static).update(Text(self.spec(), dim))
 
@@ -106,7 +111,7 @@ class OrderScreen(AskScreen):
         kind = PipelineEntryKind.FEAT if self.for_project else PipelineEntryKind.BUILD
         session = self.app.desk.build(
             kind, self.spec(), folder=str(self.place.resolve()) if self.for_project else "", picks=self.picks(), mode=self.app.mode,
-            effort=self.query_one("#effort", Choice).value,
+            effort=self.query_one("#effort", Choice).value, size=None if self.for_project else self.size_chosen(),
         )  # fmt: skip
         self.app.begin(session)
 
@@ -115,4 +120,5 @@ class OrderScreen(AskScreen):
         saved.off = [c.family for c in self.chairs if c.ready and not c.on]
         saved.models |= {c.family: c.option.id for c in self.chairs if c.option}
         saved.mode, saved.effort = self.app.mode, self.query_one("#effort", Choice).value
+        saved.fitting = self.query_one("#fitting", Choice).index == 0
         self.app.desk.save()

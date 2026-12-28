@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from math import cos, sin
+from typing import get_args
 
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.widgets import Input
 
-from crucible.contracts import ASSEMBLY, FOUNDATION, GateDecision, PipelineEntryKind
+from crucible.contracts import ASSEMBLY, FOUNDATION, GateDecision, PipelineEntryKind, Size
 
 from .arena_canvas import BOLD, ITALIC, Canvas, CanvasView, mix
 from .build_state import Part
@@ -26,8 +27,10 @@ DRAWN = 2.4  # seconds the plan takes to be drawn
 
 def cost(f: Floor) -> str:
     low, high = f.s.calls
+    if not high:  # gone on with: the yes was given long ago
+        return "You have already said yes to this plan. It goes on where it stopped."
     calls = f"{low} to {high} calls" if high > low else f"{high} calls"
-    return "Nothing is used: this is the demo." if f.s.mock else f"It takes {calls} to your models, on the plans you already have. Expect a quarter of an hour at the least."
+    return "Nothing is used: this is the demo." if f.s.mock else f"It takes {calls} to your models, on the plans you already have."
 
 
 class GateView(CanvasView):
@@ -80,15 +83,15 @@ class GateView(CanvasView):
                         ink.line(corners[i], corners[i | bit], who[shell % len(who)])
         ink.put(c, 0, 1)
         name = NAMES[f.s.architect] if f.s.architect else "A model"
-        centre(c, 0, c.w, h + 2, f"{name} is splitting the project into parts", t.text, attr=BOLD)
+        centre(c, 0, c.w, h + 2, f"{name} is {f.s.step_words or 'planning the build'}", t.text, attr=BOLD)
         dots = "." * (1 + int(now * 2) % 3)
-        centre(c, 0, c.w, h + 3, f"This takes a minute or two{dots:<3}", t.dim)
+        centre(c, 0, c.w, h + 3, f"First how big it is, then how to build it. This takes a few minutes{dots:<3}", t.dim)
         line = next((a.line for a in f.s.agents.values() if a.line), "")
         centre(c, 0, c.w, h + 5, fit(line, c.w - 12), t.dim, attr=ITALIC)
 
     def _graph(self, c: Canvas, x: int, y: int, w: int, h: int, f: Floor, t: Theme, screen: LaunchGateScreen) -> None:
         columns = f.s.columns()
-        gap = 6 if w > 90 else 3
+        gap = 6 if w > 90 and len(columns) < 5 else 3
         each = min(30, (w - gap * (len(columns) - 1)) // max(1, len(columns)))
         age = f.now - f.s.planned_at
         boxes = {}
@@ -145,11 +148,11 @@ class GateView(CanvasView):
             c.text(x, row, fit("All models build it, the best one stays", w) if w > 40 else "All build it, one stays", t.accent)
         elif part.builder:
             to = c.text(x, row, f"{NAMES[part.builder]} builds it", t.agents[part.builder][0])
-            if part.reviewer and part.id != FOUNDATION:
+            if part.reviewer and part.attacked:
                 c.text(to, row, fit(f", {NAMES[part.reviewer]} attacks it", w - (to - x)), t.dim)
         row += 1
         if part.high_risk and not duel:
-            c.text(x, row, fit("A mistake here would hurt most. Worth a duel?", w), t.damage_text)
+            c.text(x, row, fit("The hard one: it gets the strongest model." if f.s.staged else "A mistake here would hurt most. Worth a duel?", w), t.damage_text)
             row += 1
         if part.checks and row + 2 < end:
             row += 1
@@ -161,7 +164,7 @@ class GateView(CanvasView):
                         c.text(x, row, "· " if n == 0 else "  ", t.accent)
                         c.text(x + 2, row, line, t.text)
                         row += 1
-        if part.files_owned and row + 2 < end:
+        if part.files_owned and not f.s.staged and row + 2 < end:
             row += 1
             c.text(x, row, "Its files", t.dim)
             for name in part.files_owned[: end - row - 1]:
@@ -175,6 +178,9 @@ class GateView(CanvasView):
         if s.kind == PipelineEntryKind.FEAT.value:
             place = "Your own files stay as they are: the result is a new branch, which you can merge or throw away."
         lines = [(cost(f), t.text), (place, t.text)]
+        if s.size and s.minutes:
+            limit = f"A {s.size} project. {s.size_why} It stops and asks when the models have worked for {s.minutes} minutes."
+            lines.insert(0, (" ".join(limit.split()), t.accent))
         if s.uncommitted:
             files = "One file you have not committed yet is" if s.uncommitted == 1 else f"{s.uncommitted} files you have not committed yet are"
             lines.append((f"{files} not part of it.", t.damage_text))
@@ -200,6 +206,7 @@ class LaunchGateScreen(Animated):
         Binding("slash,e", "rule", show=False),
         Binding("right,down,tab", "choose(1)", show=False),
         Binding("left,up,shift+tab", "choose(-1)", show=False),
+        Binding("z", "size", show=False),
         Binding("m", "mode", show=False),
         Binding("s,escape", "stop_here", show=False),
         Binding("q", "app.quit", show=False),
@@ -253,8 +260,18 @@ class LaunchGateScreen(Animated):
         s = self.app.floor().s
         if not self.open:
             return [("m", "another room"), ("q", "quit")] if s.planned_at is None or self.app.replay else [("q", "quit")]
+        size = [("z", f"plan it as a {self._next_size()} project")] if s.size else []
         duel = [("d", "no duel" if self.chosen in self.duels else "make it a duel")] if self._can_duel() else []
-        return [("Enter", "build it"), ("← →", "look at a part"), *duel, ("/", "add a rule"), ("s", "stop here"), ("q", "quit")]
+        return [("Enter", "build it"), ("← →", "look at a stage" if s.staged else "look at a part"), *size, *duel, ("/", "add a rule"), ("s", "stop here"), ("q", "quit")]
+
+    def _next_size(self) -> str:
+        sizes = get_args(Size)
+        return sizes[(sizes.index(self.app.floor().s.size) + 1) % len(sizes)]
+
+    def action_size(self) -> None:
+        """Another size is another plan, so it goes back to the architect."""
+        self._told = False
+        self._decide(False, self._next_size())
 
     def _can_duel(self) -> bool:
         s = self.app.floor().s
@@ -263,6 +280,8 @@ class LaunchGateScreen(Animated):
     def check_action(self, action: str, parameters: tuple) -> bool:
         if action in ("go", "rule", "stop_here"):
             return self.open
+        if action == "size":
+            return self.open and bool(self.app.floor().s.size)
         return self.open and self._can_duel() if action == "duel" else True
 
     def action_choose(self, by: int) -> None:
@@ -295,8 +314,8 @@ class LaunchGateScreen(Animated):
     def action_stop_here(self) -> None:
         self._decide(False)
 
-    def _decide(self, yes: bool) -> None:
-        decision = GateDecision(approved=yes, duels=sorted(self.duels), constraints=self.rules)
+    def _decide(self, yes: bool, size: Size | None = None) -> None:
+        decision = GateDecision(approved=yes, duels=sorted(self.duels), constraints=self.rules, size=size)
         self.app.run_worker(self.app.session.decide(decision), exit_on_error=False)
 
     def on_descendant_focus(self) -> None:

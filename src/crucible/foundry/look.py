@@ -90,8 +90,8 @@ async def look(path: Path, profile: RepoProfile, command: str, picture: Path | N
             stderr = done.stderr_tail
             if done.returncode:
                 errors = re.findall(r"^\s*(\w*(?:Error|Exception)\b.*)$", f"{stderr}\n" + "\n".join(seen.lines), re.M)
-                last = (errors or [*filter(str.strip, stderr.splitlines()), f"exit code {done.returncode}"])[-1 if not errors else 0]
-                seen.problem = f"It does not start: {last.strip()[:300]}"
+                said = [line for line in (stderr.splitlines() or seen.lines) if line.strip()] or [f"exit code {done.returncode}"]
+                seen.problem = f"It does not start: {(errors[0] if errors else said[-1]).strip()[:300]}"
     except (SpawnError, StreamTimeout) as error:
         seen.problem = f"It does not start: {error}"
     finally:

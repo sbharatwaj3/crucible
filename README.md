@@ -98,17 +98,20 @@ If the winner is a program, `Enter` turns it into one. You see the plan first, a
 
 <img src="docs/images/siege.gif" alt="Building in the Colosseum: every part is a tower, and rivals fire on it with catapults" width="100%">
 
-- **Everything at once.** The project is split into parts, and the models build them side by side, each in a git worktree of its own.
-- **Proof or shut up.** Every part is attacked by a model that did not build it. **Opinions do not count:** an attack has to be a test, and
-  it only counts if that test fails when *we* run it, twice.
-- **No endless loops.** A broken part goes back at most twice, then a third model decides who is right. What still fails is kept for you,
-  with the test that breaks it.
-- **Duels.** Press `d` on a part and all three models build it, attack each other's versions, and the best one stays.
-- **You keep the scars.** The result is an ordinary git repository, and every attack stays in it as a test.
+- **One builder, many advisers.** One model builds the whole program, so that everything fits together. The others say beforehand how they would do
+  it, and attack the result. Several models writing at once cost far more and got in each other's way, so that is gone.
+- **It always runs.** The first stage is a small version that already works, and each later stage adds to it. After every stage the tests run and the
+  program is really started. If it has a page, the page is opened, checked for script errors, and the builder gets to see a picture of it.
+- **Proof or shut up.** What is risky, and the finished whole, is attacked by a model that did not build it. **Opinions do not count:** an attack has to
+  be a test, and it only counts if that test fails when *we* run it, twice.
+- **No endless loops.** Everything an attack finds is repaired once, in one go. What is left, and bugs nobody would notice, go on a list of known
+  problems and hold nothing up. Nobody waits for hours until a model is back just to be attacked by it.
+- **As much as it needs.** A project is `quick`, `normal` or `full`. That decides the number of stages, the time the models may work before it stops and
+  asks, and who does what: everyday models for everyday work, the strongest of each family for the plan and the hard parts.
+- **You keep the scars.** The result is an ordinary git repository, and the attacks it withstood stay in it as tests.
+- **Duels**, if you want one. Press `d` on a stage and all three models build it, attack each other's versions, and the best one stays.
 
-| The plan, before you say yes | A duel over one part |
-| :---: | :---: |
-| ![The launch gate](docs/images/gate.png) | ![Three models build the same part and attack each other's version](docs/images/duel.png) |
+![The plan before you say yes: the stages, who builds and attacks them, the size and its limit](docs/images/gate.png)
 
 It works in your own projects too. `warroom feat "export to CSV"` builds on a separate branch, and your files, your branch and your unsaved
 work stay exactly as they are.
@@ -139,7 +142,8 @@ teenagers decide, for "an evening at a small-town library that teenagers would c
 
 **It built** &nbsp; [*Even Steven*](docs/examples/even-steven/README.md), which works out who owes whom after a trip, from
 [a plan of 20 lines](docs/examples/even-steven/PLAN.md). Five parts and 132 tests in 14 minutes. On the way GPT broke it twice with real
-failing tests, and both flaws were repaired.
+failing tests, and both flaws were repaired. (That was version 0.2, which built parts side by side. No large project has been measured with the
+staged builds of 0.6 yet.)
 
 ```
 Ana   paid  █████████████████████████████████████                  84.50
@@ -156,7 +160,7 @@ To settle up, 3 payments:
 1. **Find an idea.** For a program, a business, an event, a gift, a game. It does not have to be software.
 2. **Rescue an idea you have.** Say what it is and what worries you, and ask for the version that works.
 3. **From idea to program.** Debate it, read the winner, press `Enter`.
-4. **Build a plan you already have.** `warroom build plan.md`
+4. **Build something you have already decided on**, without a debate. `warroom build plan.md`, or `warroom build "a timer that ..."`
 5. **Add something to your project.** `warroom feat "a dark theme" --repo path/to/project`
 6. **Let it work overnight.** `warroom ship "a tool for ..." --auto-ship` does everything without asking.
 7. **Settle which model is best**, for you. `warroom history` keeps the score of who wins.
@@ -177,7 +181,10 @@ warroom run "..." --models claude=opus,claude=sonnet,claude=haiku
 warroom run "..." --mode tribunal --constraint "Under 100 euros" --kill "Apps"
 warroom run "..." --headless          progress on stderr, the blueprint on stdout
 warroom ship "A tool for ..."         debate it, show the plan, build the winner
-warroom build plan.md --duel parser   build a plan you have; every model builds the part named parser
+warroom build plan.md --size full     build what you have decided on: quick, normal, full, or let it suggest one
+warroom build "A timer that ..." -y   the same in your own words, without asking you at the plan
+warroom ship --prompt-file idea.md    a long prompt comes from a file; `run` can do that too
+warroom status                        how it is going, in a few plain lines, from any other window
 warroom feat "Export to CSV"          something new in the project in this folder, on a branch of its own
 warroom resume                        go on with a build that was stopped
 warroom replay latest --speed 6       watch an old one again
@@ -196,7 +203,10 @@ warroom doctor --write-check          checks that every model answers and can ch
 <br>
 
 Nothing on top of the plans you have. But it does use them: a debate takes 10 to 20 minutes and 12 to 18 long calls, a noticeable part of a five-hour
-limit. Lighter models and "standard" thinking use less. A build shows roughly how many calls it needs before you agree.
+limit. If you already know what you want, skip it: `warroom build` asks each other model once and starts.
+
+A build has a limit for its size: 30, 90 or 240 minutes of models working. Then it stops, what is there works, and `warroom resume` goes on. At the end
+you see what each model used, in minutes and tokens. `--models best` uses the strongest models for everything, and costs accordingly.
 
 </details>
 
@@ -216,8 +226,8 @@ stops only the picture.
 
 <br>
 
-In a debate the others carry on, and the screen says so. In a build the others take over its work. If all of them are out, the build waits
-and goes on by itself, and `warroom resume` picks up one that you stopped.
+In a debate the others carry on, and the screen says so. In a build another model goes on from the saved work. If all of them are out, the build says
+until when it waits and goes on by itself, and `warroom resume` picks up one that you stopped.
 
 </details>
 

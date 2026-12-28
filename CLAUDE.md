@@ -40,7 +40,14 @@
 - `src/crucible/contracts/` is FROZEN after Wave 0. Wave 1 parallel agents MUST NOT edit `src/crucible/contracts/`, `pyproject.toml`, `cli.py`, `runtime.py`, or sibling directories.
 - Hostile QA Independence: `assigned_reviewer` MUST NEVER equal `assigned_builder` when >= 2 providers are healthy.
 - Proof-or-Shut-Up Rule: A Hostile Reviewer CANNOT bounce a worktree with prose alone; the orchestrator MUST execute the reviewer's reproducer test and observe a real non-zero failure exit code.
-- Bounded Bounces: Never exceed `max_bounces` (default 2) per worktree; escalate cleanly instead of infinite-looping.
+- Bounded Bounces: Never exceed `max_bounces` (3: two for its own failing tests, one for what a rival found) per part; escalate cleanly instead of infinite-looping.
+- New programs are built by ONE writer, stage by stage (`StagedDraft`, `architect.staged_plan`). Never let several models write one program at once again: it cost 4 h 43 min and gave nothing to launch. Only `feat` still uses small parts with files of their own.
+- One attack, all bugs, one repair. What is left becomes a `KnownProblem` and never blocks. Bugs nobody would notice are never written as tests.
+- An attack is never worth waiting for: `_soon` allows ten minutes. Only the builder's own seat is waited for, and `build_waiting` says so.
+- Every stage ends with a program that starts (`look.py`). A start command is one plain command from `look.PROGRAMS`, never a shell.
+- The builder of a staged build owns every file except what decides what gets installed (`toolchain.managed`, `keep_packages`).
+- `sizes.SCALES` is the only place that says what a size may use and who gets the strongest model. Every turn's time and tokens are recorded (`model_usage`).
+- On Windows, Codex's sandbox refuses to read a child's output: see `docs/cli-flags-verified.md` before changing GPT's test command.
 - Existing-Repo Safety (`crucible feat`): NEVER mutate the user's current branch or dirty working tree directly; always isolate work inside `.crucible_wt/` (excluded via `.git/info/exclude`) and a dedicated `crucible/<slug>` integration branch.
 - Subprocess Safety: Pass large prompts via stdin or external temp files (never inside the git worktree); scrub `ANTHROPIC_API_KEY` and `CLAUDECODE`; always check `is_error == true` on Claude output.
 - Write access: use exactly the write-mode flags in `docs/cli-flags-verified.md`. Never pass a flag that skips permissions or a sandbox. Models never run git and never install packages: we do, and only packages named in the approved plan.

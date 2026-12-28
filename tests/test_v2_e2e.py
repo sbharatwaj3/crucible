@@ -122,14 +122,14 @@ async def test_a_build_with_a_duel_keeps_only_the_best_version(tmp_path):
     request = BuildRequest(entry_kind=PipelineEntryKind.BUILD, title="Porch Light", spec="# Porch Light\nA lamp.", repo=tmp_path / "lamp",
                            mock=True)  # fmt: skip
     session = runtime.build_foundry(request, speed=0)
-    seen = await Watcher(session, GateDecision(approved=True, duels=["overlap"], constraints=["No accounts"])).watch()
+    seen = await Watcher(session, GateDecision(approved=True, duels=["stage-5"], constraints=["No accounts"])).watch()
     assert any("No accounts" in rule for rule in session.result.directives_honored)  # what was said at the gate counts
     cells = {(e.payload["attacker"], e.payload["defender"]): e.payload["passed"] for e in seen.of("duel_cell_result")}
     assert len(cells) == 9 and not all(cells.values())
     [duel] = session.result.duel_outcomes
     assert duel.winner is P  # right and fast; one rival is wrong, the other slow
     assert duel.median_latency_ms[P] < duel.median_latency_ms[G]
-    assert "overlap" in session.result.merged_nodes and session.result.all_tests_passed
+    assert "stage-5" in session.result.merged_nodes and session.result.all_tests_passed
     assert_a_working_repo(tmp_path / "lamp")
     archive = Path(duel.archive_dir)
     archive = archive if archive.is_absolute() else tmp_path / "lamp" / archive

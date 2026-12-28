@@ -47,7 +47,7 @@ def debrief(
         provider_stats=stats,
         directives_honored=[*build.request.constraints, *build.constraints, *reached],
         commits=commits,
-        how_to_run=build.how_to_run,
+        how_to_run=build.how_to_run if not plan.design or by_status[NodeStatus.MERGED] else "",
     )
 
 
@@ -55,7 +55,7 @@ def write_reports(build: Build, result: BuildDebrief, folder: Path) -> BuildDebr
     """BUILD_DEBRIEF.md, and PR_SUMMARY.md for a feature. Raises OSError."""
     folder.mkdir(parents=True, exist_ok=True)
     notice = MOCK_NOTICE if build.request.mock else ""
-    files = {"BUILD_DEBRIEF.md": _debrief_text(build, result)}
+    files = {"BUILD_DEBRIEF.md": _debrief_text(build, result, folder)}
     if result.entry_kind is PipelineEntryKind.FEAT:
         files["PR_SUMMARY.md"] = _pr_text(build, result)
         result = result.model_copy(update={"pr_summary_path": (folder / "PR_SUMMARY.md").as_posix()})
@@ -74,7 +74,7 @@ def tests_line(result: BuildDebrief) -> str:
     return "No test has passed in the finished branch."
 
 
-def _debrief_text(build: Build, result: BuildDebrief) -> str:
+def _debrief_text(build: Build, result: BuildDebrief, folder: Path) -> str:
     plan = build.plan
     rows = ["| Part | How it ended | Built by | Attacked by | Repairs |", "| --- | --- | --- | --- | --- |"]
     words = {NodeStatus.MERGED: "joined", NodeStatus.ESCALATED: "needs you"}
@@ -92,7 +92,8 @@ def _debrief_text(build: Build, result: BuildDebrief) -> str:
         f"# {result.project_name}",
         plan.summary,
         f"{where} {tests_line(result)}",
-        run if ASSEMBLY in result.merged_nodes else "",
+        "How it looked after each stage is in `screens`." if (folder / "screens").is_dir() else "",
+        run if plan.design or ASSEMBLY in result.merged_nodes else "",
         "\n".join(rows),
         *_open_points(build, result),
         *_caught(build),
@@ -151,7 +152,8 @@ def _open_points(build: Build, result: BuildDebrief) -> list[str]:
         where = f" Its files are in `{task.worktree_path}`." if task.worktree_path else ""
         points.append(f"**{_line(task.title)}** was given up on: {_line(task.last_failure_summary or 'no reason known')}{where}")
     for node_id in result.blocked_nodes:
-        points.append(f"**{_line(build.plan.task(node_id).title)}** was not started, because a part it needs is missing.")
+        why = "a part it needs is missing" if build.plan.task(node_id).status is NodeStatus.FAILED else "the limit for a project of this size was reached"
+        points.append(f"**{_line(build.plan.task(node_id).title)}** was not started, because {why}.")
     for node_id in result.unreviewed_nodes:
         points.append(f"**{_line(build.plan.task(node_id).title)}** was joined without an attack, because no other model was available.")
     if result.escalated_nodes or result.blocked_nodes:

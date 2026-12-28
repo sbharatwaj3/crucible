@@ -109,7 +109,8 @@ def attack_prompt(
         _field("Acceptance checks, every one of them a promise", _bullets(task.acceptance_checks)),
         _field("Directives from the user, binding, and stronger than the instructions",
                _bullets([d.text for d in directives])),
-        _field("Files that make up the part", _bullets(list(built))),
+        _field("Files that make up the part", _bullets(list(built)))
+        or "Everything in this folder is the part, except `node_modules`. `.warroom/screen.png`, if it is there, is a picture of how it looks when it starts.",
         _field("Earlier attacks. The part has been repaired since and passes them now, so look somewhere else, and at "
                "whatever the repair may have broken", _bullets(list(earlier))),
         METHOD,

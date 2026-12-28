@@ -32,6 +32,7 @@ S = NodeStatus
 WORKING = (S.CONTRACT, S.BUILDING, S.BOUNCED, S.TRIAGE)
 HOLD = {S.GAUNTLET: 2.6, S.BOUNCED: 3.4, S.MERGED: 2.0, S.TRIAGE: 1.5, S.ESCALATED: 2.5}  # shortest time a step shows
 SETTLE = 1.1  # seconds the level of a part takes to change
+QUIET = 15.0  # seconds without any news after which the picture rests; it still looks once a second
 FLOW = 1.6  # seconds the metal needs from one part to the next
 _JARGON = re.compile(r"\b\w*(?:Error|Exception|Failure)(?: \[\w+\])?: ?|^E\s+")
 _TEST_RUN = re.compile(r"\bpytest\b|--test\b|\b(?:npm|pnpm|yarn|cargo|go) (?:run )?test\b|\bjest\b|\bvitest\b")
@@ -108,7 +109,8 @@ class Part:
     builder: AgentId | None
     is_duel: bool = False
     high_risk: bool = False
-    max_bounces: int = 2
+    max_bounces: int = 3
+    attacked: bool = True
     checks: list[str] = field(default_factory=list)
     files_owned: list[str] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
@@ -220,6 +222,12 @@ class BuildState:
         self.summary = ""
         self.packages: list[str] = []
         self.calls = (0, 0)
+        self.staged = False  # one builder, stage by stage
+        self.size, self.size_why, self.minutes = "", "", 0
+        self.step_words = ""  # what goes on while there is no plan yet
+        self.waiting = ""  # what everything waits for, if it does
+        self.used_ms = 0  # how long the models have worked
+        self.known: list[str] = []
         self.uncommitted = 0
         self.stack = ""
         self.agents = {a: Agent(a) for a in FAMILIES}
@@ -297,6 +305,13 @@ class BuildState:
         found = [(b.judged, p.id, p, b) for p in self.parts.values() for b in p.blows if b.broke and (b.judged or 0) <= now]
         return max(found, key=lambda f: f[:2])[2:] if found else None
 
+    def quiet(self, now: float) -> bool:
+        """Nobody is at work, or nothing has been heard for a while: there is no movement worth drawing."""
+        return now > self.busy_until and (bool(self.waiting) or now - self.last_at > QUIET)
+
+    def stuck(self, now: float) -> list[Part]:
+        return [p for p in self.parts.values() if p.status(now) in (S.ESCALATED, S.FAILED)]
+
     def counts(self, now: float) -> tuple[int, int]:
         return sum(p.status(now) is S.MERGED for p in self.parts.values()), len(self.parts)
 
@@ -348,13 +363,14 @@ class BuildState:
         self.architect = e.agent or self.architect
         self.name, self.summary = clean(plan["project_name"]) or self.name, clean(plan["summary"])
         self.packages, self.stack = plan.get("packages", []), plan["repo"].get("stack", "")
+        self.staged, self.size = bool(plan.get("design")), plan.get("size") or ""
         self.parts = {}
         for t in plan["tasks"]:
             part = old.get(t["node_id"]) or Part(t["node_id"], "", "", 0, [], None, None)
             part.title, part.blurb, part.wave = clean(t["title"]), clean(t.get("blurb", "")), t["wave"]
             part.depends_on, part.is_duel, part.high_risk = t["depends_on"], t["is_duel"], t.get("high_risk", False)
             part.max_bounces, part.checks = t["max_bounces"], [clean(c) for c in t["acceptance_checks"]]
-            part.files_owned = t["owned_globs"]
+            part.files_owned, part.attacked = t["owned_globs"], t.get("attacked", True) and t["role"] != "contracts"
             part.builder, part.reviewer = AgentId(t["assigned_builder"]), AgentId(t["assigned_reviewer"])
             if not part.steps:
                 part.steps = [Step(now, S(t["status"]) if S(t["status"]) is S.MERGED else S.PENDING)]
@@ -368,14 +384,19 @@ class BuildState:
     def _on_launch_gate_ready(self, e: ArenaEvent, p: dict, now: float) -> None:
         self.gate_open, self.calls = True, tuple(p.get("calls", (0, 0)))
         self.packages, self.uncommitted = p.get("packages", self.packages), p.get("uncommitted_files", 0)
+        self.size, self.size_why, self.minutes = p.get("size") or "", clean(p.get("why", "")), p.get("minutes", 0)
 
     def _on_gate_decided(self, e: ArenaEvent, p: dict, now: float) -> None:
+        if p.get("size"):  # planned again
+            self.gate_open, self.planned_at, self.parts = False, None, {}
+            return
         self.gate_open, self.approved = False, p["approved"]
 
     def _on_node_status(self, e: ArenaEvent, p: dict, now: float) -> None:
         if not (part := self._part(e)):
             return
         status, last = S(p["status"]), part.steps[-1]
+        self.waiting = ""
         part.files = p.get("files") or part.files
         for role in ("builder", "reviewer"):
             if p.get(role):
@@ -396,8 +417,18 @@ class BuildState:
         self._busy(at + 3)
 
     def _on_agent_state(self, e: ArenaEvent, p: dict, now: float) -> None:
+        if not e.node_id and e.summary and e.visual_state is AgentVisualState.THINKING and self.planned_at is None and e.summary != "thinking":
+            self.step_words = clean(e.summary)
+            self.architect = e.agent or self.architect
         if (agent := self.agents.get(e.agent)) and e.visual_state and e.visual_state is not agent.state:
             agent.was_working, agent.state, agent.since = agent.working, e.visual_state, now
+
+    def _on_model_usage(self, e: ArenaEvent, p: dict, now: float) -> None:
+        self.used_ms += p.get("ms", 0)
+
+    def _on_build_waiting(self, e: ArenaEvent, p: dict, now: float) -> None:
+        self.waiting = clean(e.summary)
+        self._tick(now, None, self.waiting, None, False)
 
     def _on_agent_stream_chunk(self, e: ArenaEvent, p: dict, now: float) -> None:
         if (agent := self.agents.get(e.agent)) and e.detail.strip():
@@ -487,6 +518,7 @@ class BuildState:
             self.rests[e.agent] = Rest(status, p.get("until_ms", 0), clean(p.get("reason", "")))
             self._tick(now, e.agent, "has reached its limit and rests" if status is ProviderQuotaStatus.COOLDOWN else "is out", None, False)
         elif self.rests.pop(e.agent, None):
+            self.waiting = ""
             self._tick(now, e.agent, "is back", None, True)
 
     def _on_node_merged(self, e: ArenaEvent, p: dict, now: float) -> None:
@@ -518,6 +550,7 @@ class BuildState:
 
     def _on_build_completed(self, e: ArenaEvent, p: dict, now: float) -> None:
         self.debrief = BuildDebrief.model_validate(p["debrief"])
+        self.waiting = ""
         self.done_at = max([now, *(part.steps[-1].at + 2.5 for part in self.parts.values())])
         self._busy(self.done_at + 2)
 

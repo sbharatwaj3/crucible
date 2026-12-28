@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from crucible.contracts import ASSEMBLY, FOUNDATION, AgentId, PartDraft, PlanDraft
+from crucible.contracts import ASSEMBLY, FOUNDATION, AgentId, PartDraft, PlanDraft, StagedDraft, StageDraft
 
 C, G, P = AgentId.CLAUDE, AgentId.GEMINI, AgentId.GPT
 Files = dict[str, str]  # path -> content
@@ -1126,6 +1126,40 @@ PLAN = PlanDraft(
     how_to_run="uv run python -m porch_light story",
 )
 
+# The same program the way it is built now: one builder, one stage after the other. Its scenes are the parts above.
+_SCENES = (FOUNDATION, *(p.node_id for p in PLAN.parts), ASSEMBLY)
+STAGES = StagedDraft(
+    project_name=PLAN.project_name, summary=PLAN.summary, stack=PLAN.stack, packages=[], how_to_run=PLAN.how_to_run,
+    start_check=PLAN.how_to_run,
+    design="Two homes share a folder. Each writes one byte into a file of its own, and the time of that file is when the "
+           "note was sent. Nothing looks at a clock by itself: times are handed in, so that every rule can be tested. "
+           "A light is on for ten minutes and never longer. It looks like a lamp, in warm colours, and uses as few words "
+           "as it can. Left out: accounts, statistics, anything that counts how often people talk.",
+    stages=[
+        StageDraft(title="A first light", blurb="One note travels from one home to the other.", hard=False,
+                   instructions=PLAN.foundation_instructions, acceptance_checks=["Only one byte ever travels.", "A damaged note stays dark."]),
+        *(StageDraft(title=p.title, blurb=p.blurb, instructions=p.instructions, acceptance_checks=p.acceptance_checks,
+                     hard=p.node_id in ("glow", "overlap")) for p in PLAN.parts),
+        StageDraft(title="All together", blurb="The whole evening, from the first tap to the call.", hard=False,
+                   instructions=PLAN.assembly_instructions, acceptance_checks=["`story` plays one evening and touches no file.", "A name cannot reach outside the folder."]),
+    ],
+)  # fmt: skip
+PROPOSALS = {
+    C: {"approach": "Start with the lamp. If it does not feel like a lamp, nothing behind it matters.", "first_version": "One lamp that lights up when a file changes.",
+        "hardest_part": "Making ten minutes mean the same in two places.", "leave_out": ["Settings"]},
+    G: {"approach": "Start with the note between the two homes, and keep it so small that it cannot say too much.",
+        "first_version": "One byte that travels and arrives.", "hardest_part": "Notes that arrive late, or in the wrong order.", "leave_out": ["Accounts"]},
+    P: {"approach": "Hand every clock in from outside, so that an evening can be played in a second and tested.",
+        "first_version": "A whole evening as a story on the screen.", "hardest_part": "Cities whose clocks differ by odd minutes.", "leave_out": ["Statistics"]},
+}  # fmt: skip
+
+
+def scene(node: str) -> str:
+    """Which part of the script a stage plays."""
+    number = node.removeprefix("stage-")
+    return _SCENES[int(number) - 1] if number.isdigit() and int(number) <= len(_SCENES) else node
+
+
 FEAT_PLAN = PlanDraft(
     project_name="quiet-hours",
     summary="Adds a small module that knows whether this is a bad moment to disturb somebody. "
@@ -1151,8 +1185,19 @@ FEAT_PLAN = PlanDraft(
 
 # ---- who writes what, and when ----
 
+# A staged build has to start after its first stage already. The assembly replaces this.
+_FIRST_LIGHT: Files = {
+    "porch_light/__main__.py": '''"""One note, from one home to the other."""
+
+from porch_light.shared import Note
+
+if __name__ == "__main__":
+    arrived = Note.from_wire(Note(True, sent_at=0.0).to_wire(), sent_at=0.0)
+    print("Somewhere a light is on." if arrived.lit else "It is dark.")
+''',
+}
 _PARTS: dict[str, Files] = {
-    FOUNDATION: _FOUNDATION, "switch": _SWITCH, "glow": _GLOW, "connect": _CONNECT, ASSEMBLY: _ASSEMBLY,
+    FOUNDATION: _FOUNDATION | _FIRST_LIGHT, "switch": _SWITCH, "glow": _GLOW, "connect": _CONNECT, ASSEMBLY: _ASSEMBLY,
     FEAT_FOUNDATION: _QUIET_FOUNDATION, "quiet-hours": _QUIET, FEAT_ASSEMBLY: _QUIET_ASSEMBLY,
 }
 _THOUGHTS = {

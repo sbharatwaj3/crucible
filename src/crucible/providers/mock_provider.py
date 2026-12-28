@@ -33,10 +33,13 @@ from crucible.contracts import (
     MutateKillResponse,
     MutationStep,
     PlainSummary,
+    Proposal,
     ProviderHealth,
     RedTeamResponse,
     RulingDraft,
+    SizeReading,
     SlotScores,
+    StagedDraft,
     WorkspaceTurnResult,
     find_attack_markers,
     find_concept_slots,
@@ -74,6 +77,9 @@ _DURATION = {
     "PlainSummary": 3,
     # The second act. The longest chain of a build is about 75, and real test runs come on top.
     "PlanDraft": 9,
+    "StagedDraft": 9,
+    "SizeReading": 2,
+    "Proposal": 5,
     "contracts": 7,
     "build": 11,
     "fix": 7,
@@ -259,6 +265,7 @@ class MockProvider:
         whoever wants to know runs the tests, as with the real CLIs."""
         root = Path(cwd)
         kind, node, attempt = find_work(prompt) or ("build", "part", 1)
+        node = mock_project.scene(node)
         asked = find_files(prompt) or owned_globs
         feat = any("quiet" in glob for glob in asked) or (root / "quiet_hours").is_dir()
         script, thought, summary = mock_project.work(kind, node, attempt, self.part, feat)
@@ -307,6 +314,17 @@ class MockProvider:
         result.files_touched = list(files)
         result.duration_ms = max(1, round((asyncio.get_running_loop().time() - started) * 1000))
         return result
+
+    def _SizeReading(self, prompt, rng):
+        return SizeReading(size="full", why="Several small pieces that have to agree with each other."), []
+
+    def _Proposal(self, prompt, rng):
+        answer = Proposal(**mock_project.PROPOSALS[self.part])
+        return answer, [answer.approach, answer.hardest_part]
+
+    def _StagedDraft(self, prompt, rng) -> tuple[StagedDraft, list[str]]:
+        plan = mock_project.STAGES
+        return plan.model_copy(deep=True), [plan.summary, *(f"{s.title}: {s.blurb}" for s in plan.stages)]
 
     def _PlanDraft(self, prompt, rng):
         work = find_work(prompt)

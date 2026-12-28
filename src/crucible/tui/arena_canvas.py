@@ -222,7 +222,8 @@ class CanvasView(Widget):
         theme = THEMES[self.app.mode]
         try:
             if width < self.SMALLEST[0] or height < self.SMALLEST[1]:
-                self._say(theme, "This needs a window of 100 by 30")
+                self.canvas.clear(theme.bg)
+                self.small(self.canvas, theme)
             else:
                 self.paint(self.canvas)
         except Exception as error:  # a drawing bug must not end a ten-minute run
@@ -232,6 +233,11 @@ class CanvasView(Widget):
         self.repainted = len(dirty)
         if dirty:
             self.refresh(*(Region(x0, y, x1 - x0, 1) for y, x0, x1 in dirty))
+
+    def small(self, canvas: Canvas, theme: Theme) -> None:
+        """What to show below SMALLEST."""
+        words = "Make this window larger"
+        canvas.text(max(0, (canvas.w - len(words)) // 2), canvas.h // 2, words[: canvas.w], theme.text)
 
     def _say(self, theme: Theme, words: str) -> None:
         self.canvas.clear(theme.bg)

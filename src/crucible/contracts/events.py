@@ -44,8 +44,9 @@ The second act (every one of these about a part carries `node_id`):
 build_started     {run_id, entry_kind, project_name, request, mode, mock, agents: [agent...], models: {agent: label},
                    repo_path, resumed: bool}   the first event of a build; in `ship` it follows champion_unmasked
 plan_created      {plan: {...ExecutionPlan}}   agent=architect; sent again if the gate changed it
-launch_gate_ready {packages: [..], calls: [fewest, most], uncommitted_files: int}
-gate_decided      {approved, duels: [node_id..], constraints: [..]}
+launch_gate_ready {packages: [..], calls: [fewest, most], uncommitted_files: int, size: "quick"|"normal"|"full"|null, why,
+                   minutes: int}   minutes = how long the models may work before it stops and asks
+gate_decided      {approved, duels: [node_id..], constraints: [..]}   with a size too if it is planned again in that size
 node_status       {status, bounce: int, max_bounces, builder, reviewer: agent|null, files: int, reason}
                                                agent=who holds it now, if anybody
 node_tool_activity {kind: "edit"|"run"|"read"|"search", target, ok: bool|None}      agent
@@ -57,6 +58,7 @@ duel_started      {contestants: [agent..]}
 duel_cell_result  {attacker, defender, passed, tests_run, tests_failed, excerpt}
 duel_winner       {winner, pass_rates: {agent: 0..1}, latency_ms: {agent: ms}, decided_by, archive_dir}   agent=winner
 provider_cooldown {status, until_ms: wall clock or 0, reason, moved_to: agent|null}  agent; status HEALTHY = it is back
+build_waiting     {agents: [agent..], until_ms: wall clock or 0}   nothing can go on until one of them is back
 node_merged       {commit, files: int, insertions, deletions, tests_passed}      agent=builder
 node_escalated    {reason, worktree, reproducer}
 build_completed   {debrief: {...BuildDebrief}}  followed by run_completed
@@ -112,6 +114,7 @@ EventType = Literal[
     "duel_cell_result",
     "duel_winner",
     "provider_cooldown",
+    "build_waiting",
     "node_merged",
     "node_escalated",
     "build_completed",

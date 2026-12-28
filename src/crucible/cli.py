@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from pydantic import ValidationError
@@ -14,7 +15,7 @@ from rich.console import Console
 from rich.table import Column, Table
 
 from . import runtime, settings
-from .contracts import AGENT_NAMES, ArenaMode, BuildSession, IdeationBrief, PipelineEntryKind
+from .contracts import AGENT_NAMES, ArenaMode, BuildSession, IdeationBrief, PipelineEntryKind, Size
 from .engine.replay import ReplaySession
 from .engine.store import Store, default_runs_dir, export_run
 from .engine.tournament import CrucibleEngine
@@ -32,22 +33,38 @@ app = typer.Typer(
 RunId = Annotated[str, typer.Argument(help="Run id, a unique prefix of one, or 'latest'.")]
 Models = Annotated[
     str | None,
-    typer.Option("--models", "-m", help="Who takes part: claude,gemini or claude=opus,claude=haiku. One works with copies of itself."),
+    typer.Option("--models", "-m", help="Who takes part, and only these: claude,gemini or claude=opus,claude=haiku, or `best` for the strongest of each. "
+                 "Left out, everyday models work and the strongest are called in for what is hard."),
 ]
 Room = Annotated[ArenaMode, typer.Option(help="Which room to watch it in.")]
 Effort = Annotated[str, typer.Option(help="standard, high or max.")]
+HowBig = Annotated[
+    Literal["auto", "quick", "normal", "full"],
+    typer.Option("--size", "-s", help="How big a project it is. This decides the stages, the models and when it stops and asks."),
+]
+Yes = Annotated[bool, typer.Option("--auto-ship", "--yes", "-y", help="Build without asking for a yes to the plan first.")]
+PromptFile = Annotated[Path | None, typer.Option("--prompt-file", "-f", help="Read the prompt from this text file.", exists=True, dir_okay=False)]
+NoKills = Annotated[bool, typer.Option("--no-kill-list", help="Drop the patterns that are forbidden by default. --kill still counts.")]
 Duels = Annotated[list[str] | None, typer.Option("--duel", help="A part that all models build, and the best one stays. Repeatable.")]
 Rules = Annotated[list[str] | None, typer.Option("--constraint", "-c", help="Must hold. Repeatable.")]
-Timeout = Annotated[int, typer.Option(min=60, help="Seconds each model gets for one piece of work.")]
+Timeout = Annotated[int | None, typer.Option(min=60, help="Seconds each model gets for one piece of work. Normally goes by the size.")]
 Headless = Annotated[bool, typer.Option("--headless", help="No window: progress to stderr, the result to stdout.")]
 Mock = Annotated[bool, typer.Option("--mock", help="Scripted models, but real files, git and tests. Free.")]
 Speed = Annotated[float, typer.Option(min=0, help="Pace of a mock run; 0 is instant.")]
 
 
-def build_brief(topic: str, *, constraint: list[str], kill: list[str], **fields) -> IdeationBrief:
+def build_brief(topic: str, *, constraint: list[str], kill: list[str], no_kill_list: bool = False, **fields) -> IdeationBrief:
     brief = IdeationBrief(topic=topic, constraints=constraint, **fields)
-    brief.kill_list += kill
+    brief.kill_list = [*([] if no_kill_list else brief.kill_list), *kill]
     return brief
+
+
+def _words(topic: str | None, file: Path | None) -> str | None:
+    """The prompt, from the command line or from a file: a long one does not fit on a command line."""
+    if topic and file:
+        typer.echo("Give the prompt or a file with it, not both.", err=True)
+        raise typer.Exit(2)
+    return file.read_text(encoding="utf-8-sig", errors="replace") if file else topic
 
 
 @app.callback()
@@ -147,6 +164,8 @@ def doctor(
 @app.command()
 def run(
     topic: Annotated[str | None, typer.Argument(help="What to ideate on. Leave out to fill in a brief.")] = None,
+    prompt_file: PromptFile = None,
+    no_kill_list: NoKills = False,
     domain: Annotated[str, typer.Option(help="Field the idea lives in.")] = "general",
     constraint: Annotated[list[str] | None, typer.Option("--constraint", "-c", help="Must hold. Repeatable.")] = None,
     kill: Annotated[list[str] | None, typer.Option("--kill", "-k", help="Forbidden pattern. Repeatable.")] = None,
@@ -163,11 +182,11 @@ def run(
     speed: Annotated[float, typer.Option(min=0, help="Pace of a mock run; 0 is instant.")] = 1.0,
 ) -> None:
     """Start a debate."""
-    brief = None
+    brief, topic = None, _words(topic, prompt_file)
     if topic is not None:
         try:
             brief = build_brief(
-                topic, constraint=constraint or [], kill=kill or [], domain=domain, mode=mode, effort=effort,
+                topic, constraint=constraint or [], kill=kill or [], no_kill_list=no_kill_list, domain=domain, mode=mode, effort=effort,
                 web_research=not no_web, timeout_seconds_per_turn=timeout,
             )
         except ValidationError as e:
@@ -207,14 +226,19 @@ def _picks(models: str | None, mock: bool) -> list[registry.Pick]:
         raise typer.Exit(2) from None
     if mock:
         return picks
-    if not picks:
+    if picks:
+        picks = registry.resolve(picks)
+    else:
         chosen = settings.load()
         picks = [registry.Pick(family, chosen.models.get(family), model_label(chosen.models.get(family)))
                  for family in registry.installed() if family not in chosen.off]
         if not picks:
             typer.echo("No model is ready. Type `warroom` and open My models to see how to add one.", err=True)
             raise typer.Exit(1)
-    return registry.resolve(picks)
+        picks = registry.fitting(picks) if chosen.fitting else registry.resolve(picks)
+    typer.echo("Models: " + ", ".join(
+        f"{AGENT_NAMES[p.family]} {p.label}" + (f" ({model_label(p.strongest)} for what is hard)" if p.strongest else "") for p in picks), err=True)
+    return picks
 
 
 def _headless(session: CrucibleEngine) -> None:
@@ -248,6 +272,7 @@ def history() -> None:
     """List past runs and the all-time leaderboard."""
     console = Console()
     store = Store()
+    store.tidy()
     runs = store.list_runs()
     if not runs:
         console.print("No runs yet. Start one with: warroom run \"your topic\"")
@@ -267,6 +292,16 @@ def history() -> None:
                           *map(str, counts))
         console.print()
         console.print(board)
+
+
+@app.command()
+def status(run_id: RunId = "latest") -> None:
+    """How a debate or a build is doing, in a few plain lines. Works while it runs in another window."""
+    from .status import describe
+
+    store = Store()
+    store.tidy()
+    typer.echo(describe(store, _find_run(store, run_id)))
 
 
 @app.command()
@@ -290,7 +325,12 @@ def export(
 
 @app.command()
 def ship(
-    topic: Annotated[str, typer.Argument(help="What the program should be about.")],
+    topic: Annotated[str | None, typer.Argument(help="What the program should be about.")] = None,
+    prompt_file: PromptFile = None,
+    size: HowBig = "auto",
+    timeout: Annotated[int, typer.Option(min=30, help="Seconds each model gets per turn of the debate.")] = 420,
+    build_timeout: Annotated[int | None, typer.Option(min=60, help="Seconds for one piece of the build. Normally goes by the size.")] = None,
+    no_kill_list: NoKills = False,
     domain: Annotated[str, typer.Option(help="Field the idea lives in.")] = "general",
     constraint: Rules = None,
     kill: Annotated[list[str] | None, typer.Option("--kill", "-k", help="Forbidden pattern. Repeatable.")] = None,
@@ -298,7 +338,7 @@ def ship(
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
     out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `warroom folder` says.")] = None,
-    auto_ship: Annotated[bool, typer.Option("--auto-ship", help="Build the winner without asking first.")] = False,
+    auto_ship: Yes = False,
     effort: Effort = "high",
     no_web: Annotated[bool, typer.Option("--no-web", help="Turn off live web research.")] = False,
     headless: Headless = False,
@@ -306,12 +346,17 @@ def ship(
     speed: Speed = 1.0,
 ) -> None:
     """Debate a question, then build the winning idea and test it."""
+    topic = _words(topic, prompt_file)
+    if not topic:
+        typer.echo("Say what the program should be about, or give a file with --prompt-file.", err=True)
+        raise typer.Exit(2)
     window = sys.stdout.isatty() and not headless
     if not window and not auto_ship:
         typer.echo("Without a window nobody can say yes to the plan. Add --auto-ship to build it without asking.", err=True)
         raise typer.Exit(2)
     try:
-        brief = build_brief(topic, constraint=constraint or [], kill=kill or [], domain=domain, mode=mode, effort=effort, web_research=not no_web)
+        brief = build_brief(topic, constraint=constraint or [], kill=kill or [], no_kill_list=no_kill_list, domain=domain, mode=mode, effort=effort,
+                            web_research=not no_web, timeout_seconds_per_turn=timeout)  # fmt: skip
     except ValidationError as e:
         typer.echo(f"{e.errors()[0]['loc'][0]}: {e.errors()[0]['msg']}", err=True)
         raise typer.Exit(2) from None
@@ -322,27 +367,30 @@ def ship(
         brief = runtime.demo_brief(mode)
     _play(
         runtime.build_ship(brief, out=out, parent=settings.folder(), picks=picks, duels=duel or [], auto_ship=auto_ship,
-                           mock=mock, speed=speed if window else 0 if mock else 1),
+                           size=_size(size), timeout=build_timeout, mock=mock, speed=speed if window else 0 if mock else 1),
         window,
     )  # fmt: skip
 
 
 @app.command()
 def build(
-    spec: Annotated[Path, typer.Argument(help="A plan, a specification or a blueprint, as a text file.", exists=True, dir_okay=False)],
+    spec: Annotated[str, typer.Argument(help="What to build: in your own words, or a text file with a plan, a specification or a blueprint.")],
+    size: HowBig = "auto",
+    auto_ship: Yes = False,
     constraint: Rules = None,
     models: Models = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
     out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `warroom folder` says.")] = None,
     effort: Effort = "high",
-    timeout: Timeout = 1200,
+    timeout: Timeout = None,
     headless: Headless = False,
     mock: Mock = False,
     speed: Speed = 1.0,
 ) -> None:
-    """Build a program from a plan you already have."""
-    text = spec.read_text(encoding="utf-8", errors="replace")
+    """Build something you have already decided on, without a debate. Each model says once how it would do it."""
+    file = _file(spec)
+    text = file.read_text(encoding="utf-8-sig", errors="replace") if file else spec
     if not text.strip():
         typer.echo(f"{spec} is empty.", err=True)
         raise typer.Exit(2)
@@ -350,8 +398,9 @@ def build(
     _ask_where(sys.stdout.isatty() and not headless, mock)
     _build(
         BuildRequest(entry_kind=PipelineEntryKind.BUILD, title=title, spec=text, mode=mode, effort=effort, mock=mock, timeout_seconds=timeout,
-                     repo=(out or runtime.free_folder(settings.folder(), title)).resolve(), duels=duel or [], constraints=constraint or []),
-        models, headless, speed,
+                     repo=(out or runtime.free_folder(settings.folder(), title)).resolve(), duels=duel or [], constraints=constraint or [],
+                     size=_size(size), council=True),
+        models, headless, speed, auto_ship,
     )  # fmt: skip
 
 
@@ -365,7 +414,8 @@ def feat(
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
     effort: Effort = "high",
-    timeout: Timeout = 1200,
+    auto_ship: Yes = False,
+    timeout: Timeout = None,
     headless: Headless = False,
     mock: Mock = False,
     speed: Speed = 1.0,
@@ -378,7 +428,7 @@ def feat(
     _build(
         BuildRequest(entry_kind=PipelineEntryKind.FEAT, title=runtime.title_of(feature), spec=feature, repo=repo.resolve(), new=False, branch=branch,
                      mode=mode, effort=effort, mock=mock, timeout_seconds=timeout, duels=duel or [], constraints=constraint or []),
-        models, headless, speed,
+        models, headless, speed, auto_ship,
     )  # fmt: skip
 
 
@@ -401,9 +451,27 @@ def resume(
     _play(session, window)
 
 
-def _build(request: BuildRequest, models: str | None, headless: bool, speed: float) -> None:
+def _size(words: str) -> Size | None:
+    return None if words == "auto" else words
+
+
+def _file(words: str) -> Path | None:
+    """Whether somebody named a file. A name with a typo must not be built as if it were an idea."""
+    try:
+        path = Path(words).expanduser()
+        if path.is_file():
+            return path
+    except (OSError, ValueError):
+        return None
+    if re.fullmatch(r"\S+\.(md|txt|markdown|rst)", words.strip()):
+        typer.echo(f"There is no file {words}.", err=True)
+        raise typer.Exit(2)
+    return None
+
+
+def _build(request: BuildRequest, models: str | None, headless: bool, speed: float, yes: bool = False) -> None:
     window = sys.stdout.isatty() and not headless
-    request = replace(request, auto_ship=not window)  # typed without a window, the command itself is the yes
+    request = replace(request, auto_ship=yes or not window)  # typed without a window, the command itself is the yes
     _play(runtime.build_foundry(request, picks=_picks(models, request.mock), speed=speed if window else 0 if request.mock else 1), window)
 
 
@@ -432,6 +500,8 @@ def _play(session: BuildSession, window: bool) -> None:
         typer.echo(f"Summary: {done.pr_summary_path}")
     for node in (*done.escalated_nodes, *done.blocked_nodes):
         typer.echo(f"Not finished: {node}")
+    if known := [k for k in done.known_problems if not k.minor]:
+        typer.echo(f"Known problems: {len(known)}, listed in BUILD_DEBRIEF.md")
     if not good:
         typer.echo(f"Try those again with: warroom resume {done.run_id}")
         raise typer.Exit(1)

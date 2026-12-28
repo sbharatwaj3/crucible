@@ -46,7 +46,7 @@ STILLS = {
     "colosseum": (C, "attack_beam", 4, 0.9), "studio": (S, "attack_beam", 4, 0.9),
     "foundry": (W, "node_tool_activity", 14, 0.3), "cathedral": (T, "node_merged", 3, 1.4),
     "drawing-board": (S, "broken", 0, 2.4),
-    "gate": (W, "launch_gate_ready", 0, 4.0), "duel": (W, "duel_cell_result", 6, 0.5),
+    "gate": (W, "launch_gate_ready", 0, 4.0),
     "prompt": (W, "brief_read", 0, 6.0), "result": (W, "champion_unmasked", 0, 6.0),
 }  # fmt: skip
 FILM, STILL = 8, 10  # pixels across one cell, which is twice as high
@@ -247,7 +247,7 @@ def main() -> None:
     for name in chosen & set(STILLS):
         mode, kind, nth, after = STILLS[name]
         story = "debate" if kind in views.PACE and list(views.PACE).index(kind) < 11 or kind == "brief_read" else "build"
-        keys = {"result": ["space", "space"], "foundry": ["v"], "drawing-board": ["v"]}.get(name, [])
+        keys = {"result": ["space", "space"]}.get(name, [])
         jobs.append((name, 0, mode, story, (kind, nth, after, 0, 1.0, keys, (150, 42), name == "prompt")))
     needed = sorted({(mode if story == "debate" else W, story) for _, _, mode, story, _ in jobs})
     with ProcessPoolExecutor(8) as pool:

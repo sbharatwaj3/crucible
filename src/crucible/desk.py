@@ -18,6 +18,7 @@ from .contracts import (
     PipelineEntryKind,
     ProviderHealth,
     RunSession,
+    Size,
 )
 from .engine.explain import explain
 from .engine.replay import ReplaySession
@@ -26,7 +27,7 @@ from .foundry.checkpoints import Checkpoints
 from .foundry.scheduler import BuildRequest
 from .prompts import TemplateCompiler
 from .providers.catalog import ModelOption, model_label, models
-from .providers.registry import PROVIDERS, Pick, build_providers, installed, resolve, run_doctor
+from .providers.registry import PROVIDERS, Pick, build_providers, fitting, installed, resolve, run_doctor
 from .settings import Settings
 
 
@@ -56,9 +57,15 @@ class Desk:
         """The exact text of round 1."""
         return TemplateCompiler().diverge(brief, [])
 
-    def start(self, brief: IdeationBrief, picks: Sequence[Pick], build: bool = False) -> RunSession:
-        picks = resolve(picks)  # somebody may be faster than the model lists
-        return runtime.build_ship(brief, parent=self.builds(), picks=picks) if build else runtime.build_session(brief, picks=picks)
+    def cast(self, picks: Sequence[Pick]) -> list[Pick]:
+        """Somebody may be faster than the model lists, so what is missing is filled in here."""
+        return fitting(picks) if self.settings.fitting else resolve(picks)
+
+    def start(self, brief: IdeationBrief, picks: Sequence[Pick], build: bool = False, size: Size | None = None) -> RunSession:
+        picks = self.cast(picks)
+        if build:
+            return runtime.build_ship(brief, parent=self.builds(), picks=picks, size=size)
+        return runtime.build_session(brief, picks=picks)
 
     def demo(self, mode: ArenaMode, gate: asyncio.Event) -> RunSession:
         away = Path(tempfile.mkdtemp(prefix="crucible-demo-"))  # nobody keeps a demo
@@ -93,27 +100,32 @@ class Desk:
         here = [f for f in self.installed() if f not in chosen.off]
         if not here:
             raise ValueError("no model is ready. Open My models to see how to add one.")
-        return resolve([Pick(f, chosen.models.get(f), model_label(chosen.models.get(f))) for f in here])
+        return self.cast([Pick(f, chosen.models.get(f), model_label(chosen.models.get(f))) for f in here])
 
     def build(
-        self, kind: PipelineEntryKind, spec: str, *, folder: str = "", picks: Sequence[Pick], mode: ArenaMode, effort: str = "high"
-    ) -> BuildSession:
-        """A program from a plan, or with `folder` something new in the project that lives there."""
+        self, kind: PipelineEntryKind, spec: str, *, folder: str = "", picks: Sequence[Pick], mode: ArenaMode, effort: str = "high",
+        size: Size | None = None, debated: bool = False, asked: str = "",
+    ) -> BuildSession:  # fmt: skip
+        """A program from a plan, or with `folder` something new in the project that lives there. What nobody has
+        `debated` yet, the models are asked about once before it is planned."""
         title = runtime.title_of(spec)
         repo = Path(folder) if folder else runtime.free_folder(self.builds(), title)
-        request = BuildRequest(entry_kind=kind, title=title, spec=spec, repo=repo, new=not folder, mode=mode, effort=effort)
-        return runtime.build_foundry(request, picks=resolve(picks))
+        request = BuildRequest(entry_kind=kind, title=title, spec=spec, repo=repo, new=not folder, mode=mode, effort=effort,
+                               size=size, council=not (folder or debated), asked=asked)  # fmt: skip
+        return runtime.build_foundry(request, picks=self.cast(picks))
 
-    def build_champion(self, blueprint: ChampionBlueprint, mode: ArenaMode, demo: bool = False) -> BuildSession:
+    def build_champion(self, blueprint: ChampionBlueprint, mode: ArenaMode, demo: bool = False, asked: str = "") -> BuildSession:
         """The winner of a debate that is over. After the demo, the second half of the demo."""
         if demo:
             return runtime.demo_build(blueprint, mode)
-        return self.build(PipelineEntryKind.BUILD, runtime.blueprint_spec(blueprint), picks=self.line_up(), mode=mode, effort=self.settings.effort)
+        return self.build(PipelineEntryKind.BUILD, runtime.blueprint_spec(blueprint), picks=self.line_up(), mode=mode, effort=self.settings.effort,
+                          debated=True, asked=asked)  # fmt: skip
 
     def past(self) -> list[RunSummary]:
         """The user's own. Demos are recorded too, but nobody comes back for them."""
         store = Store()
         try:
+            store.tidy()
             return [run for run in store.list_runs() if not run.mock]
         finally:
             store.close()

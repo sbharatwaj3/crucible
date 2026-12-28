@@ -23,6 +23,7 @@ class Settings(BaseModel):
     mode: ArenaMode = ArenaMode.WARROOM
     effort: Literal["standard", "high", "max"] = "high"
     web: bool = True
+    fitting: bool = True  # call in the strongest model for the hard jobs of a build, whatever is chosen above
     seen_home: bool = False
     folder: str | None = None  # for everything we make; None until somebody has been asked
 

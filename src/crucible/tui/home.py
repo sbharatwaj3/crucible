@@ -231,9 +231,9 @@ PAGES = (
      "It is the same debate in a different place, and each room changes the rules a little. Press m at any time to "
      "look at a debate in another room."),
     ("And then it can be built",
-     "If the winner is a program, one key has it built: by several models at once, each part in a copy of its own. A part "
-     "only joins the project after a rival has tried to break it with real tests. Broken parts go back and are fixed. You see "
-     "the plan first and decide. It also works with a plan you already have, or inside a project of yours."),
+     "If the winner is a program, one key has it built: by one model, stage by stage, and it runs after every stage. A rival "
+     "attacks what is risky and the finished whole with real tests, and what breaks is fixed. You see the plan and its limit "
+     "first and decide. It also works with something you have already decided on, or inside a project of yours."),
     ("While it runs",
      "A real debate takes 10 to 20 minutes and uses the plans you already have: there is nothing to pay here and no key to "
      "paste. You can leave it alone. When it is done, the winner is explained in plain words, with the full plan behind it. Both "

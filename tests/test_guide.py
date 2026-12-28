@@ -58,7 +58,7 @@ async def test_asking_works_with_the_keyboard_alone():
         assert app.focused.id == "topic"
         await pilot.press(*"offline maps", "ctrl+j", *"for hikers", "tab", "tab", *"no server", "ctrl+s")
         await settle(pilot, lambda: app.focused.id == "lineup" and app.screen.chairs[0].options)
-        await pilot.press("space", "right", "down", "enter")  # Claude out, Gemini on its small model
+        await pilot.press("space", "right", "down", "enter")  # Claude out, Gemini on its big model; everyday ones are the start
         assert app.focused.id == "mode"
         await pilot.press("right", "tab", "right", "tab", "space", "enter")
         await settle(pilot, lambda: "offline maps" in seen(app) and "exact text" in seen(app))
@@ -67,10 +67,10 @@ async def test_asking_works_with_the_keyboard_alone():
         brief, picks = desk.started[0]
         assert (brief.topic, brief.constraints, len(brief.kill_list)) == ("offline maps\nfor hikers", ["no server"], 3)
         assert (brief.mode, brief.effort, brief.web_research) == (ArenaMode.TRIBUNAL, "max", False)
-        assert [(p.family, p.model, p.label) for p in picks] == [(G, "small", "Small"), (P, "big", "Big")]
+        assert [(p.family, p.model, p.label) for p in picks] == [(G, "big", "Big"), (P, "small", "Small")]
         # and all of it is remembered
         again = settings.load()
-        assert again.off == [C] and again.models[G] == "small" and again.mode is ArenaMode.TRIBUNAL and not again.web
+        assert again.off == [C] and again.models[G] == "big" and again.mode is ArenaMode.TRIBUNAL and not again.web
 
 
 async def test_asking_wants_words_and_somebody_to_answer_them():

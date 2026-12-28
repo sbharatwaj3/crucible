@@ -26,6 +26,7 @@ from .contracts import (
     NodeStatus,
     PipelineEntryKind,
     RunSession,
+    Size,
 )
 from .engine.exports import slugify
 from .engine.store import Store
@@ -82,7 +83,7 @@ class _Workshop:
     def _checker(self, keeper: WorktreeManager) -> GauntletEngine:
         request = self.session.request
         return GauntletEngine(
-            keeper, self.session.duel_order, effort=request.effort, turn_timeout=request.timeout_seconds, note=self.seats.note
+            keeper, self.session.duel_order, effort=request.effort, turn_timeout=self.session.turn_seconds, note=self.seats.note
         )
 
 
@@ -188,6 +189,8 @@ def build_ship(
     picks: Sequence[Pick] | None = None,
     duels: Sequence[str] = (),
     auto_ship: bool = False,
+    size: Size | None = None,
+    timeout: int | None = None,  # seconds for one turn of the build
     mock: bool = False,
     speed: float = 1.0,
     gate: asyncio.Event | None = None,
@@ -200,6 +203,7 @@ def build_ship(
             entry_kind=PipelineEntryKind.SHIP, title=blueprint.codename, spec=blueprint_spec(blueprint),
             repo=out or free_folder(parent, blueprint.codename), mode=brief.mode, duels=list(duels),
             constraints=[*brief.constraints, *rules], effort=brief.effort, auto_ship=auto_ship, mock=mock,
+            size=size, timeout_seconds=timeout, asked=brief.topic,
         )  # fmt: skip
         return build_foundry(request, picks=picks, speed=speed, gate=gate, store=debate.store, **going_on)
 
@@ -210,7 +214,7 @@ def demo_build(blueprint: ChampionBlueprint, mode: ArenaMode) -> FoundrySchedule
     """The demo builds for real too, in a folder the system throws away."""
     away = Path(tempfile.mkdtemp(prefix="crucible-demo-"))
     request = BuildRequest(entry_kind=PipelineEntryKind.BUILD, title=blueprint.codename, spec=blueprint_spec(blueprint), repo=away / slugify(blueprint.codename), mode=mode,
-                           duels=["overlap"], mock=True, reports=away)  # fmt: skip
+                           mock=True, reports=away)  # fmt: skip
     return build_foundry(request, speed=1.6)  # git and the tests take their own time on top
 
 
@@ -260,10 +264,15 @@ def _describe_build(event: ArenaEvent, who: str) -> str | None:
     p, part = event.payload, f"[bold]{escape(event.node_id or '')}[/]"
     match event.event_type:
         case "build_started":
-            return f"\n[bold]Building {escape(p['project_name'])}[/]"
+            return f"\n[bold]{'Going on with' if p['resumed'] else 'Planning'} {escape(p['project_name'])}[/]"
         case "plan_created":
             rows = [f"    [bold]{escape(t['node_id'])}[/]  {escape(t.get('blurb') or t['title'])}{'  (duel)' if t['is_duel'] else ''}" for t in p["plan"]["tasks"]]
-            return "\n".join([f"  {who}planned {len(rows)} parts", *rows])
+            what = "stages" if p["plan"].get("design") else "parts"
+            return "\n".join([f"  {who}planned {len(rows)} {what}", *rows])
+        case "launch_gate_ready" if p.get("size"):
+            return f"  Size: [bold]{p['size']}[/]. {escape(p['why'])} It stops and asks after {p['minutes']} minutes of the models' time."
+        case "agent_state" if event.node_id is None and event.summary.startswith(("judging", "thinking about how", "working out")):
+            return f"  {who}[dim]is {escape(event.summary)}[/]"
         case "node_status" if p["status"] not in (NodeStatus.PENDING.value, NodeStatus.MERGED.value):
             telling = p.get("reason") and p["status"] != NodeStatus.GAUNTLET.value
             reason = f": {escape(p['reason'])}" if telling else ""
@@ -282,10 +291,13 @@ def _describe_build(event: ArenaEvent, who: str) -> str | None:
             return f"    {AGENT_NAMES[AgentId(p['attacker'])]} attacks {AGENT_NAMES[AgentId(p['defender'])]}: {word}"
         case "duel_winner":
             return f"  {who}wins the duel for {part}. {escape(p['decided_by'])}"
-        case "provider_cooldown":
+        case "provider_cooldown" | "build_waiting":
             return f"  {escape(event.summary)}"
         case "node_merged":
             return f"  {part} [green]joined[/]  +{p['insertions']} -{p['deletions']}, {p['tests_passed']} tests pass"
+        case "build_completed":
+            known = [k for k in p["debrief"].get("known_problems", []) if not k["minor"]]
+            return "\n".join([f"  Known problem: {escape(k['text'])}" for k in known]) or None
         case "node_escalated":
             return f"  {part} [red]needs you[/]: {escape(p['reason'])}"
     return None

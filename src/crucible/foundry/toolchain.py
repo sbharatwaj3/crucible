@@ -23,6 +23,12 @@ LOCK_FILES = (
     "uv.lock", "poetry.lock", "pdm.lock", "pipfile.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
     "yarn.lock", "bun.lock", "bun.lockb", "cargo.lock", "go.sum",
 )  # fmt: skip
+# What gets installed is the user's decision, so a builder who may change everything else may not change these.
+_MANAGED = {*TOOLCHAIN_FILES, *LOCK_FILES, "uv.toml", ".npmrc", ".yarnrc.yml", "pip.conf"} - {"package.json", ".gitignore"}
+_INSTALLS = (
+    "dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies",
+    "overrides", "resolutions", "workspaces", "packageManager", "type",
+)  # fmt: skip
 PYTHON = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
 PYTEST = [PYTHON, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 NODE_TEST = ["node", "--test", "tests/**/*.test.js"]  # node expands the pattern itself
@@ -75,6 +81,39 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 """
     return files
+
+
+def stacks_here() -> list[str]:
+    """What can be built on this computer. Raises WorkshopError if that is nothing."""
+    if not resolve_command("git"):
+        raise WorkshopError("git was not found. Install it from https://git-scm.com and try again.")
+    needs = {"python": ("uv",), "node": ("node", "npm")}
+    here = [stack for stack, tools in needs.items() if all(resolve_command(tool) for tool in tools)]
+    if not here:
+        raise WorkshopError("Neither uv nor Node was found, so nothing could be built or tested here. Install Node from https://nodejs.org and try again.")
+    return here
+
+
+def managed(files: list[str]) -> list[str]:
+    """Those of the changed files that decide what is installed."""
+    return [f for f in files if f.rpartition("/")[2].lower() in _MANAGED]
+
+
+def keep_packages(root: Path, name: str, packages: list[str]) -> bool:
+    """Its scripts and commands are the builder's, what is installed is not. Whether something had to be put back."""
+    file = root / "package.json"
+    ours = json.loads(toolchain_files("node", name, packages)["package.json"])
+    try:
+        theirs = json.loads(file.read_text(encoding="utf-8"))
+        if not isinstance(theirs, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        theirs = None
+    if theirs is not None and all(theirs.get(key) == ours.get(key) for key in _INSTALLS):
+        return False
+    kept = {k: v for k, v in (theirs or ours).items() if k not in _INSTALLS} | {k: ours[k] for k in _INSTALLS if k in ours}
+    file.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return True
 
 
 def check_new_folder(root: Path) -> None:

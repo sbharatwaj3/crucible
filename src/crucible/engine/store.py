@@ -6,7 +6,7 @@ import logging
 import os
 import sqlite3
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
 from typing import Literal
@@ -39,7 +39,30 @@ CREATE TABLE IF NOT EXISTS agent_stats (
     run_id TEXT NOT NULL, agent TEXT NOT NULL, won INTEGER NOT NULL, concepts_killed INTEGER NOT NULL,
     fatal_attacks_landed INTEGER NOT NULL, champions_saved INTEGER NOT NULL, PRIMARY KEY (run_id, agent)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS owners (run_id TEXT PRIMARY KEY, pid INTEGER NOT NULL);
 """
+
+
+def _alive(pid: int) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            pass
+        return True
+    import ctypes  # os.kill(pid, 0) would send Ctrl+C on Windows
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0x102  # still running
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
 
 
 class RunSummary(BaseModel):
@@ -111,6 +134,7 @@ class Store:
                         "VALUES (?, ?, ?, ?, 'running', ?)",
                         (run_id, brief.topic, brief.mode.value, mock, now.isoformat(timespec="seconds")),
                     )
+                    self._own(run_id)
                 return run_id
             except sqlite3.IntegrityError:
                 continue
@@ -136,8 +160,27 @@ class Store:
             self._db.execute(
                 "UPDATE runs SET status = ?, duration_ms = ? WHERE run_id = ?", (status, duration_ms, run_id)
             )
+            if status == "running":
+                self._own(run_id)
             if result:
                 self._save_result(run_id, result)
+
+    def _own(self, run_id: str) -> None:
+        self._db.execute("INSERT OR REPLACE INTO owners VALUES (?, ?)", (run_id, os.getpid()))
+
+    def tidy(self) -> None:
+        """Runs whose window was closed the hard way are over, whatever they last said. Never raises."""
+        rows = "SELECT run_id, started_at, pid FROM runs LEFT JOIN owners USING (run_id) WHERE status = 'running'"
+        yesterday = (datetime.now() - timedelta(days=1)).isoformat()
+        try:
+            gone = [
+                (row["run_id"],) for row in self._db.execute(rows).fetchall()
+                if (not _alive(row["pid"]) if row["pid"] else row["started_at"] < yesterday)  # older versions left no pid
+            ]  # fmt: skip
+            with self._db:
+                self._db.executemany("UPDATE runs SET status = 'aborted' WHERE run_id = ? AND status = 'running'", gone)
+        except sqlite3.Error as error:
+            log.warning("could not tidy up the history: %s", error)
 
     def list_runs(self) -> list[RunSummary]:
         """Newest first."""

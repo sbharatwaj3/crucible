@@ -790,7 +790,7 @@ class Shop:
         self.quota: FakeQuota | None = None
         self.seats = seats
         self.providers = {a: FakeModel(a, self) for a in seats}
-        fields = dict(entry_kind=PipelineEntryKind.BUILD, title="A shop", spec="Sell things.", repo=tmp_path / "out", auto_ship=True, mock=True)
+        fields = dict(entry_kind=PipelineEntryKind.BUILD, title="A shop", spec="Sell things.", repo=tmp_path / "out", auto_ship=True, mock=True, size="normal")
         self.request = BuildRequest(**fields | request)
         self.on_event = lambda event: None
 
@@ -858,6 +858,7 @@ def shop(tmp_path, monkeypatch):
         return "b" * 40
 
     monkeypatch.setattr(scheduler, "create_repository", no_install)
+    monkeypatch.setattr(scheduler, "stacks_here", lambda: ["python", "node"])
     made = []
 
     def make(seats=(CLAUDE, GEMINI, GPT), *drafts, **request) -> Shop:

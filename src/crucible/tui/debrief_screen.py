@@ -63,7 +63,8 @@ class Headline(CanvasView):
         count = f"{tests(d.total_tests_passed)} pass" + ("es" if d.total_tests_passed == 1 else "")
         count = count if d.all_tests_passed else f"{count}, but not all of them"
         stuck = len(d.escalated_nodes) + len(d.blocked_nodes)
-        words = f"is built, and {count}" if good else f"{len(d.merged_nodes)} parts stand, {stuck} need you. {count}."
+        what = "stages" if s.staged else "parts"
+        words = f"is built, and {count}" if good else f"{len(d.merged_nodes)} {what} stand, {stuck} {'are open' if s.staged else 'need you'}. {count}."
         centre(c, 0, c.w, y, words, t.text, attr=BOLD)
         broke = sum(not v.passed and bool(v.proven_failures or v.reviewer_summary) for v in d.gauntlet_verdicts)
         note = f"{broke} flaw{'s' if broke != 1 else ''} found and fixed before you ever saw {'them' if broke != 1 else 'it'}" if broke and good else ""
@@ -155,7 +156,8 @@ class DebriefScreen(Animated):
                 if part and part.worktree:
                     out.append(f"  Its files, with the test that still fails, are in `{part.worktree}`")
             for node in d.blocked_nodes:
-                out.append(f"- **{self._title(node)}** was not started, because something it needs is missing.")
+                why = "something it needs is missing" if d.escalated_nodes else "the limit for a project of this size was reached"
+                out.append(f"- **{self._title(node)}** was not started, because {why}.")
             out.append(f"\nTo try those again: `warroom resume {d.run_id}`")
         if d.entry_kind is FEAT:
             out += ["## Where it is", f"On the branch `{d.final_branch}` in `{d.output_repo_path}`. Your own branch and files are untouched.",
@@ -164,6 +166,11 @@ class DebriefScreen(Animated):
             out += ["## Where it is", f"`{d.output_repo_path}`"]
             if d.how_to_run:
                 out += ["## Try it", f"```\ncd \"{d.output_repo_path}\"\n{d.how_to_run}\n```"]
+        if known := [k for k in d.known_problems if not k.minor]:
+            out += ["## Known problems", "Found and not repaired. None of them keeps it from working.",
+                    "\n".join(f"- **{self._title(k.node_id)}**: {plain(k.text)}" for k in known)]  # fmt: skip
+        if small := len(d.known_problems) - len(known):
+            out.append(f"{small} more that nobody would notice {'is' if small == 1 else 'are'} listed in the report.")
         broken = [v for v in d.gauntlet_verdicts if not v.passed]
         if broken:
             out += ["## What broke on the way", "| Part | Broken by | What was wrong |\n| --- | --- | --- |\n" + "\n".join(
@@ -178,6 +185,9 @@ class DebriefScreen(Animated):
                     + ". Their own tests pass, but look at these yourself."]  # fmt: skip
         if d.directives_honored:
             out += ["## Your rules", "\n".join(f"- {r}" for r in d.directives_honored)]
+        if d.spent and not self.build.mock:
+            rows = "\n".join(f"| {NAMES[u.agent]} {_cell(u.model)} | {u.ms / 60_000:.0f} | {(u.fresh + u.written) // 1000:,}k | {u.cached // 1000:,}k |" for u in sorted(d.spent, key=lambda u: -u.ms))
+            out += ["## What it used", f"| Model | Minutes of work | New tokens | Tokens read again |\n| --- | --- | --- | --- |\n{rows}"]
         if d.commits:
             out += ["## Commits", "\n".join(f"- `{line.partition(' ')[0]}` {line.partition(' ')[2]}" for line in d.commits)]
         return "\n\n".join(out)

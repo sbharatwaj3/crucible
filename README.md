@@ -35,13 +35,13 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/), which br
 **Windows** (PowerShell)
 
 ```powershell
-irm https://raw.githubusercontent.com/sbharatwaj3/ai-agent-warroom/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/sbharatwaj3/crucible/main/install.ps1 | iex
 ```
 
 **macOS or Linux**
 
 ```
-uv tool install git+https://github.com/sbharatwaj3/ai-agent-warroom && uv tool update-shell
+uv tool install git+https://github.com/sbharatwaj3/crucible && uv tool update-shell
 ```
 
 Open a new terminal and type **`crucible`**. It asks once where to keep everything it makes. Then press **`d`** for the demo.
@@ -311,7 +311,7 @@ One ordered stream of events feeds the screen, the history and the replay, and e
 is why you can switch rooms in the middle of an attack, and watch any old run again.
 
 ```
-git clone https://github.com/sbharatwaj3/ai-agent-warroom && cd ai-agent-warroom
+git clone https://github.com/sbharatwaj3/crucible && cd crucible
 uv run crucible
 uv run pytest -n auto
 uv run ruff check .

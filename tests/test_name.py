@@ -1,6 +1,5 @@
 """The program is called Crucible, everywhere a person can read it."""
 
-import re
 from pathlib import Path
 
 import pytest
@@ -53,7 +52,7 @@ def test_it_stays_inside_its_place_and_cools_once():
 def test_nobody_reads_the_old_name():
     said = CliRunner().invoke(app, ["--help"]).output + CliRunner().invoke(app, ["build", "--help"]).output
     assert "crucible" in said and "warroom" not in said.replace("[default: warroom]", "").replace("<warroom|", "").lower()
-    readme = re.sub(r"\S*ai-agent-warroom\S*|images/warroom.png", "", (ROOT / "README.md").read_text(encoding="utf-8"))
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").replace("images/warroom.png", "")
     assert "warroom" not in readme and readme.count("War room") == 2  # one of the four rooms is still called that
 
 

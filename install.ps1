@@ -1,6 +1,6 @@
 # Installs the `crucible` command for your user account, so that it works in any folder.
 #   From a copy of this repository:  .\install.ps1
-#   Without one:  irm https://raw.githubusercontent.com/sbharatwaj3/ai-agent-warroom/main/install.ps1 | iex
+#   Without one:  irm https://raw.githubusercontent.com/sbharatwaj3/crucible/main/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
@@ -9,7 +9,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     return
 }
 
-$source = 'git+https://github.com/sbharatwaj3/ai-agent-warroom'
+$source = 'git+https://github.com/sbharatwaj3/crucible'
 if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'pyproject.toml'))) { $source = $PSScriptRoot }
 uv tool install --force --reinstall-package crucible $source
 if ($LASTEXITCODE -ne 0) { throw 'uv could not install it. Its message is above.' }

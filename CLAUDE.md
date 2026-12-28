@@ -1,6 +1,6 @@
 # CRUCIBLE — Agent Operating Rules
 
-The program is called **Crucible** and its command is `crucible`. It was "War Room" until 0.7: `warroom` still works, the repository still has that name,
+The program is called **Crucible** and its command is `crucible`. It was "War Room" until 0.7: `warroom` still works,
 and "war room" is now only the name of one of the four rooms. Its name is drawn in one place, `tui/wordmark.py`, for the home screen and for the README banner.
 
 ## Architecture Invariants

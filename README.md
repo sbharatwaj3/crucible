@@ -102,10 +102,11 @@ If the winner is a program, `Enter` turns it into one. You see the plan first, a
   it, and attack the result. Several models writing at once cost far more and got in each other's way, so that is gone.
 - **It always runs.** The first stage is a small version that already works, and each later stage adds to it. After every stage the tests run and the
   program is really started. If it has a page, the page is opened, checked for script errors, and the builder gets to see a picture of it.
-- **Proof or shut up.** What is risky, and the finished whole, is attacked by a model that did not build it. **Opinions do not count:** an attack has to
-  be a test, and it only counts if that test fails when *we* run it, twice.
+- **Proof or shut up.** The finished whole is attacked by a model that did not build it, in a large project the hard stages too. The rivals take turns,
+  and each attack has a time limit. **Opinions do not count:** an attack has to be a test, and it only counts if that test fails when *we* run it, twice.
 - **No endless loops.** Everything an attack finds is repaired once, in one go. What is left, and bugs nobody would notice, go on a list of known
   problems and hold nothing up. Nobody waits for hours until a model is back just to be attacked by it.
+- **An outage is only a pause.** If your internet drops, it waits, goes on by itself, and blames nobody.
 - **As much as it needs.** A project is `quick`, `normal` or `full`. That decides the number of stages, the time the models may work before it stops and
   asks, and who does what: everyday models for everyday work, the strongest of each family for the plan and the hard parts.
 - **You keep the scars.** The result is an ordinary git repository, and the attacks it withstood stay in it as tests.
@@ -127,7 +128,8 @@ The same debate in four different places, each with rules of its own. Press `m` 
 | **Colosseum**<br>Hits are 40% harder, and an idea at zero has to die.<br>*For something wild* | ![Colosseum](docs/images/colosseum.png) | ![A siege: every part is a tower](docs/images/siege.gif) |
 | **Studio**<br>Quiet, and rewards focus.<br>*For small ideas and for reading* | ![Studio](docs/images/studio.png) | ![A drawing board: ink, and a red pencil](docs/images/drawing-board.png) |
 
-All of it is text. No images, no browser, just a terminal.
+All of it is text. No images, no browser, just a terminal. The picture adapts to what your computer can do; press `a` to choose how much moves yourself:
+auto, full, light or still.
 
 ## What came out of it
 
@@ -142,8 +144,11 @@ teenagers decide, for "an evening at a small-town library that teenagers would c
 
 **It built** &nbsp; [*Even Steven*](docs/examples/even-steven/README.md), which works out who owes whom after a trip, from
 [a plan of 20 lines](docs/examples/even-steven/PLAN.md). Five parts and 132 tests in 14 minutes. On the way GPT broke it twice with real
-failing tests, and both flaws were repaired. (That was version 0.2, which built parts side by side. No large project has been measured with the
-staged builds of 0.6 yet.)
+failing tests, and both flaws were repaired. (That was version 0.2, which built parts side by side.)
+
+**It was measured** &nbsp; with version 0.6, on a terminal app with three features, asked for in nine lines. Four stages and 120 tests in 1 h 46 min, 23 minutes
+of that lost to an internet outage and a stuck test. To be fair: one Claude on its own built the same thing in 28 minutes, about as good, but with a flaw of
+the kind the rivals had caught here. Version 0.7 attacks less and wastes less because of it, and has not been measured yet.
 
 ```
 Ana   paid  █████████████████████████████████████                  84.50

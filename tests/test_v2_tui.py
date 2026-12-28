@@ -304,6 +304,7 @@ async def test_a_small_window_gets_the_same_in_words():
 
 async def test_another_size_can_be_asked_for_at_the_gate():
     events = [e for e in script() if e.timestamp_ms < 8_000]
+    events[0].payload["mock"] = False  # a demo has one size only
     plan_, gate = events[1].payload["plan"], events[2].payload
     plan_ |= {"size": "normal", "design": "Blue."}
     gate |= {"size": "normal", "why": "A few features.", "minutes": 90}

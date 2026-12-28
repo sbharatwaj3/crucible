@@ -18,6 +18,8 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 - `--safe-mode` keeps the subscription login but drops the user's plugins, hooks, skills and CLAUDE.md, which would otherwise leak into every debate turn. Never use `--bare`.
 - `--json-schema` takes inline JSON, not a path. The largest envelope is about 2 KB, well under the command-line limit.
 - Remove `ANTHROPIC_API_KEY` and `CLAUDECODE` from the child environment.
+- Set `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. Otherwise a command that runs into its time limit goes on in the background, and `claude -p` waits for
+  it after its answer (seen: 8 minutes, then a second `result` with its own `usage`; documented under "headless" and "env-vars").
 - Final line of interest is `type: "result"`; more lines can follow it. Use `structured_output`. **A failed run still says `subtype: "success"`; only `is_error: true` tells the truth** (fixture `claude_not_logged_in.ndjson`, exit code 1).
 - Live signals: `stream_event` with `content_block_start` (`text`, `thinking`, `tool_use`), `content_block_delta` (`text_delta`, `thinking_delta`, `input_json_delta`); complete tool inputs arrive on `assistant` messages (`WebSearch.query`, `WebFetch.url`). `StructuredOutput` is the answer being written, not a web tool.
 - `claude` resolves to an npm `.cmd` shim on Windows. `create_subprocess_exec` cannot start a `.cmd` by bare name and cmd.exe mangles quotes in the inline schema: resolve the real executable behind the shim.

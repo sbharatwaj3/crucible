@@ -5,13 +5,14 @@ import pytest
 from test_v2_tui import BuildScript
 
 from crucible import settings
-from crucible.contracts import ArenaMode
+from crucible.contracts import AgentId, ArenaMode
 from crucible.tui import WarRoomApp
-from crucible.tui.arena_canvas import Canvas
+from crucible.tui.arena_canvas import Canvas, mix
 from crucible.tui.build_state import BuildState
-from crucible.tui.factory_canvas import Floor
+from crucible.tui.factory_canvas import Floor, caption
 from crucible.tui.floor import FLOORS
 from crucible.tui.pace import FPS, LIGHT, SLOWEST, WINDOW, Pace
+from crucible.tui.theme import THEMES
 
 
 class Computer:
@@ -132,3 +133,54 @@ def test_a_wide_character_is_never_sent_in_halves():
     c.text(10, 0, "日木", 0xFFFFFF)
     (_, a, b), *rest = c.flush()
     assert not rest and a <= 12 and b >= 14
+
+
+# ---------------------------------------------------------------- the pour
+
+
+def lamp(at, canvas=None):
+    """The part called lamp, which is attacked from 69 to 75, `at` seconds into the script."""
+    state = build_script.state_at(at)
+    canvas = canvas or Canvas(160, 44)
+    FLOORS[ArenaMode.WARROOM].draw(canvas, Floor(state, at))
+    return canvas
+
+
+def test_a_rival_hits_something_solid_with_a_hammer_of_its_own_colour():
+    green = THEMES[ArenaMode.WARROOM].agents[AgentId.GPT][0]
+    building, struck = lamp(68.5), lamp(71.6)
+
+    def around(c):
+        rows = [y for y in range(9, 30) if "The lamp" in c.line(y)]  # its own title, not who works on it
+        x = c.line(rows[0]).index("The lamp")
+        cells = [y * 160 + k for y in range(rows[0] + 1, rows[0] + 9) for k in range(x + 1, x + 20)]
+        return {half[i] for i in cells for half in (c.fg, c.bg)}
+
+    assert green not in around(building) and green in around(struck)
+    molten = mix(*THEMES[ArenaMode.WARROOM].agents[AgentId.CLAUDE], 0.5)
+    assert molten in around(building) and molten not in around(struck)
+
+
+def test_a_finished_part_says_so_on_the_part_itself():
+    done = "\n".join(lamp(80).line(y) for y in range(44))
+    assert "✓ passed" in done and "joined, 9 tests" in done and "✓ tested" in done  # the base has only had its own tests
+
+
+def test_a_stage_that_is_not_attacked_says_when_it_will_be():
+    state = build_script.state_at(80)
+    state.staged = True
+    part = state.parts["lamp"]
+    floor = Floor(state, 80)
+    assert caption(floor, part) == "joined, 9 tests"
+    part.attacked = False
+    assert caption(floor, part) == "9 tests, attacked at the end"
+    later = build_script.state_at(95)
+    later.staged, later.parts["lamp"].attacked = True, False
+    assert caption(Floor(later, 95), later.parts["lamp"]) == "joined, 9 tests"
+
+
+@pytest.mark.parametrize("size", [(80, 18), (100, 30), (160, 44), (230, 60)])
+def test_every_moment_of_an_attack_can_be_drawn(size):
+    canvas = Canvas(*size)
+    for at in range(80, 400, 3):
+        lamp(at / 4, canvas)

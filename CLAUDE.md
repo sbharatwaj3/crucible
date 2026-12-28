@@ -26,6 +26,8 @@
 - Older runs have no `plain`; `Desk.explain` adds it on request. A debate never fails because nobody could explain it.
 - Demos are recorded but never listed under past debates, and leave nothing in the user's folder.
 - Everything we make goes into the one folder the user chose (`settings.folder()`): each program in a folder of its own directly in it, debates in `Debate results`. Never invent another place, and never move what is already somewhere.
+- Pictures cost the terminal more than us: what only shimmers over a large ground moves in steps (`factory_canvas.calm`), `Canvas.flush` sends only the stretches that changed, and `tui/pace.py` draws less when the computer is busy. `test_motion.py` holds a room to 15% of the screen per picture.
+- In the foundry nobody hits a liquid: the metal sets before the hammer falls.
 - The home screen shows instead of describing: every entry of `MENU` has a picture in `tui/showcase.py`. Its disk reads happen once a visit (`HomeScreen.look`), never in a frame.
 - Text and picture never share a cell: `test_plain_words.py` checks the search round and the Colosseum in low windows.
 - The pictures in the README come from `scripts/film.py` (`uv run --with pillow`), never from hand-made mockups.
@@ -43,6 +45,9 @@
 - Bounded Bounces: Never exceed `max_bounces` (3: two for its own failing tests, one for what a rival found) per part; escalate cleanly instead of infinite-looping.
 - New programs are built by ONE writer, stage by stage (`StagedDraft`, `architect.staged_plan`). Never let several models write one program at once again: it cost 4 h 43 min and gave nothing to launch. Only `feat` still uses small parts with files of their own.
 - One attack, all bugs, one repair. What is left becomes a `KnownProblem` and never blocks. Bugs nobody would notice are never written as tests.
+- Attacks: only the finished whole, in a `full` project the hard stages too. `architect.staged_plan` has the rivals take turns, `sizes.SCALES` gives each attack its seconds, and what is written when they are up counts. After a rival that used up the time nobody else tries. `resume` never repeats an attack (`Build.verdicts` knows).
+- A turn that failed without internet is nobody's fault (`scheduler._cut_off`, `net.py`): it is repeated, never counted, and no seat is marked by it. Ask `net.online` only after a failure, and only believe "no" if it said "yes" when the build began.
+- A CLI that has given its answer has `base.LINGER` seconds to end. Claude runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: in `-p` it otherwise waits for whatever it left running.
 - An attack is never worth waiting for: `_soon` allows ten minutes. Only the builder's own seat is waited for, and `build_waiting` says so.
 - Every stage ends with a program that starts (`look.py`). A start command is one plain command from `look.PROGRAMS`, never a shell.
 - The builder of a staged build owns every file except what decides what gets installed (`toolchain.managed`, `keep_packages`).

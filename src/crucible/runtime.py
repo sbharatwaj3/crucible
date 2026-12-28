@@ -6,6 +6,7 @@ import asyncio
 import re
 import tempfile
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
@@ -122,6 +123,8 @@ def build_foundry(
     store: Store | None = None,
     **going_on,
 ) -> FoundryScheduler:
+    if request.mock:
+        request = replace(request, size=request.size and "full")  # the script of a demo is a large project
     providers = build_providers(mock=request.mock, speed=speed, picks=picks, gate=gate)
     workshop = _Workshop()
     workshop.session = FoundryScheduler(request, providers, store or Store(), **workshop.tools(), **going_on)

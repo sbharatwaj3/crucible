@@ -44,7 +44,7 @@ FILMS = {
 STILLS = {
     "warroom": (W, "attack_beam", 4, 0.9), "tribunal": (T, "tribunal_ruling", 1, 3.2),
     "colosseum": (C, "attack_beam", 4, 0.9), "studio": (S, "attack_beam", 4, 0.9),
-    "foundry": (W, "node_tool_activity", 14, 0.3), "cathedral": (T, "node_merged", 3, 1.4),
+    "foundry": (W, "broken", 0, 1.6), "cathedral": (T, "node_merged", 3, 1.4),
     "drawing-board": (S, "broken", 0, 2.4),
     "gate": (W, "launch_gate_ready", 0, 4.0),
     "prompt": (W, "brief_read", 0, 6.0), "result": (W, "champion_unmasked", 0, 6.0),

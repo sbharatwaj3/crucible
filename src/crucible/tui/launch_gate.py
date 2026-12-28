@@ -260,7 +260,7 @@ class LaunchGateScreen(Animated):
         s = self.app.floor().s
         if not self.open:
             return [("m", "another room"), ("q", "quit")] if s.planned_at is None or self.app.replay else [("q", "quit")]
-        size = [("z", f"plan it as a {self._next_size()} project")] if s.size else []
+        size = [("z", f"plan it as a {self._next_size()} project")] if s.size and not s.mock else []
         duel = [("d", "no duel" if self.chosen in self.duels else "make it a duel")] if self._can_duel() else []
         return [("Enter", "build it"), ("← →", "look at a stage" if s.staged else "look at a part"), *size, *duel, ("/", "add a rule"), ("s", "stop here"), ("q", "quit")]
 
@@ -281,7 +281,7 @@ class LaunchGateScreen(Animated):
         if action in ("go", "rule", "stop_here"):
             return self.open
         if action == "size":
-            return self.open and bool(self.app.floor().s.size)
+            return self.open and bool(self.app.floor().s.size) and not self.app.floor().s.mock
         return self.open and self._can_duel() if action == "duel" else True
 
     def action_choose(self, by: int) -> None:

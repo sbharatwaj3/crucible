@@ -90,6 +90,8 @@ def _debrief_text(build: Build, result: BuildDebrief, folder: Path) -> str:
         )
     where = f"In `{result.output_repo_path}`, on the branch `{result.final_branch}`."
     run = f"Start it with `{result.how_to_run}`" if result.how_to_run else ""
+    if run and (Path(result.output_repo_path) / "README.md").is_file():
+        run += "\n\nIts `README.md` says more, such as how to set up a command of its own."
     sections = [
         f"# {result.project_name}",
         plan.summary,

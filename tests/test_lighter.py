@@ -16,6 +16,7 @@ from crucible.contracts import (
     FOUNDATION,
     AgentId,
     ArenaEvent,
+    GateDecision,
     PipelineEntryKind,
     ProviderQuotaStatus,
     Spent,
@@ -122,6 +123,23 @@ async def test_a_resumed_stage_is_not_attacked_again(shop, monkeypatch):
     assert len(s.checker.asked) == 1
     result = await s.run(s.resumed())
     assert len(s.checker.asked) == 1 and result.merged_nodes == [FOUNDATION, ASSEMBLY]
+
+
+async def test_the_demo_keeps_the_size_of_its_script(tmp_path):
+    from crucible import runtime
+    from crucible.foundry.scheduler import BuildRequest
+
+    request = BuildRequest(entry_kind=PipelineEntryKind.BUILD, title="demo", spec="demo", repo=tmp_path / "out", mock=True, size="normal")
+    session, plans = runtime.build_foundry(request, speed=0), []
+
+    async def on_event(event):
+        if event.event_type == "plan_created":
+            plans.append(event.payload["plan"])
+        elif event.event_type == "launch_gate_ready":
+            await session.decide(GateDecision(approved=False))
+
+    await session.run(on_event)
+    assert plans[0]["size"] == "full" and len(plans[0]["tasks"]) == 6
 
 
 # ---------------------------------------------------------------- the internet goes away
@@ -262,6 +280,15 @@ def test_the_report_only_names_what_is_there(tmp_path):
 
     minor, real = KnownProblem(node_id="x", text="a", minor=True), KnownProblem(node_id="x", text="b")
     assert "known_problems" not in report.known_words([minor]) and "known_problems" in report.known_words([minor, real])
+
+
+async def test_the_report_points_to_the_readme_of_the_program(shop, monkeypatch):
+    s = ready(shop(SEATS, staged(stage("A"), stage("B"))), monkeypatch)
+    result = await s.run()
+    folder = Path(s.store.load_events(result.run_id)[-1].payload["export_dir"])
+    assert "README.md" not in (folder / "BUILD_DEBRIEF.md").read_text(encoding="utf-8")
+    (Path(result.output_repo_path) / "README.md").write_text("# Tide", encoding="utf-8")
+    assert "how to set up a command of its own" in report._debrief_text(s.scheduler.build, result, folder)
 
 
 def test_settings_from_before_still_load(tmp_path):

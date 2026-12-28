@@ -232,7 +232,7 @@ PAGES = (
      "look at a debate in another room."),
     ("And then it can be built",
      "If the winner is a program, one key has it built: by one model, stage by stage, and it runs after every stage. A rival "
-     "attacks what is risky and the finished whole with real tests, and what breaks is fixed. You see the plan and its limit "
+     "attacks the finished whole with real tests, and what breaks is fixed. You see the plan and its limit "
      "first and decide. It also works with something you have already decided on, or inside a project of yours."),
     ("While it runs",
      "A real debate takes 10 to 20 minutes and uses the plans you already have: there is nothing to pay here and no key to "

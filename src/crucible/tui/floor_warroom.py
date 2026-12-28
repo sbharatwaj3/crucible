@@ -1,5 +1,6 @@
 """War room, second act: the pour. The winning idea is melted down again and runs through channels in the floor, which are
-the plan, into moulds, which are its parts. An attack is a blow on the casting; a real failure cracks it."""
+the plan, into moulds, which are its parts. Before a rival may strike, the metal sets: its hammer rings on the casting, a
+real failure cracks it and what is inside runs out, and the builder welds it shut."""
 
 from __future__ import annotations
 
@@ -11,10 +12,11 @@ from crucible.contracts import STATUS_WORDS, AgentVisualState, ArenaMode, NodeSt
 from .arena_canvas import BOLD, Canvas, mix
 from .build_state import FLOW, Part
 from .factory_canvas import (
+    BEAT,
     CRIMSON,
+    FLIGHT,
     Floor,
     ago,
-    beam,
     builder_ink,
     calm,
     caption,
@@ -43,6 +45,8 @@ from .widgets import right
 T = THEMES[ArenaMode.WARROOM]
 S = NodeStatus
 STEEL, STEEL_LIGHT = 0x4A5568, 0xC3CDDD
+PLATE_LIGHT, PLATE_DARK = 0x364152, 0x1D2531
+EMBER = 0xF0602A  # what glows in a crack
 TROUGH = 0x1C2330
 
 
@@ -54,12 +58,12 @@ def draw(c: Canvas, f: Floor) -> None:
     boxes = _places(c, m, top, foot - top, f, roomy)
     light(c, _glow(c, m, top, foot - top, f, boxes, roomy), 0, c.h)
     title_row(c, m, 1 if roomy else 0, f, T)
-    ports = draw_crew(c, m, 3 if roomy else 1, f, T, roomy)
+    draw_crew(c, m, 3 if roomy else 1, f, T, roomy)
     _channels(c, m, top, foot - top, f, boxes, roomy)
     for part in f.s.parts.values():
         _mould(c, *boxes[part.id], part, f)
     for part in f.s.parts.values():
-        _attack(c, *boxes[part.id], part, f, ports)
+        _attack(c, *boxes[part.id], part, f)
     for part in f.s.parts.values():
         x, y, w, _ = boxes[part.id]
         if part.level(f.now) > 0.05 and (part.joined(f.now) or 0) < 4:
@@ -124,23 +128,14 @@ def _glow(c: Canvas, m: int, y: int, h: int, f: Floor, boxes: dict, roomy: bool)
 
 
 @lru_cache(maxsize=256)
-def _heat(ground: int, main: int, light: int, cooled: int) -> tuple[int, ...]:
-    """From the bottom of a pool to its surface; `cooled` 0..10 turns it to steel with a trace of its builder."""
-    k = cooled / 10
-    hot = [mix(ground, main, 0.55), main, mix(main, light, 0.5), light, mix(light, HOT, 0.6), HOT]
-    cold = [mix(STEEL, main, 0.18), mix(STEEL, main, 0.26), mix(STEEL, STEEL_LIGHT, 0.25), mix(STEEL, STEEL_LIGHT, 0.4),
-            mix(STEEL, STEEL_LIGHT, 0.65), STEEL_LIGHT]  # fmt: skip
-    return tuple(mix(a, b, k) for a, b in zip(hot, cold, strict=True))
+def _heat(ground: int, main: int, light: int) -> tuple[int, ...]:
+    """From the bottom of a pool to its surface."""
+    return mix(ground, main, 0.55), main, mix(main, light, 0.5), light, mix(light, HOT, 0.6), HOT
 
 
-def _wave(x: float, w: int, now: float, key: int, calm: float, hits: list[tuple[float, float]]) -> float:
+def _wave(x: float, now: float, key: int) -> float:
     """How far the surface stands above its level, in pixels."""
-    up = (0.5 * sin(x * 0.45 + now * 2.1 + key) + 0.35 * sin(x * 0.19 - now * 1.3)) * calm
-    for where, age in hits:
-        if 0 <= age < 2.2:
-            away = abs(x - where)
-            up += 2.6 * exp(-age * 2.1) * exp(-(((away - age * 16) / 4.5) ** 2)) - 2.2 * exp(-age * 5) * exp(-((away / 3) ** 2))
-    return up
+    return 0.5 * sin(x * 0.45 + now * 2.1 + key) + 0.35 * sin(x * 0.19 - now * 1.3)
 
 
 def _mould(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> None:
@@ -158,98 +153,202 @@ def _mould(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> N
     c.text(x, y + h - 1, fit(words if cells(words) <= w else STATUS_WORDS[status], w), status_ink(part, now, T))
 
 
+def _set(part: Part, now: float) -> tuple[float, float]:
+    """(how far the metal has set, how far the casting stands out of the way of the hammer), both 0..1.
+    Nobody hits a liquid: before it is attacked, the metal becomes something that can break."""
+    status, since = part.status(now), part.since(now)
+    if status is S.MERGED:
+        return ease(since / 0.8) if not part.blows else 1.0, 0.0 if not part.blows else 1 - ease(since / 0.8)
+    if status is S.GAUNTLET:
+        return ease(since / 0.8), ease(since / 0.8)
+    return (1.0, 1.0) if part.broken(now) else (0.0, 0.0)
+
+
+def _spot(key: int, strike: int, w: int) -> float:
+    return w * (0.26 + 0.48 * noise(key, strike))
+
+
+def _head(high: int) -> int:
+    """Pixels the hammer needs above the casting."""
+    return max(5, round(high * 0.36)) if high >= 10 else 0
+
+
 def _basin(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> None:
     now, top, high = f.now, y * 2, h * 2
-    key, level = seed(part), part.level(now)
-    main, light = builder_ink(part, T)
-    joined = part.joined(now)
-    cooled = 0 if joined is None else round(10 * ease((joined - 0.4) / 2.6))
-    ramp = _heat(T.bg, main, light, cooled)
     c.fill(x, y, w, h, TROUGH)
-    crack = _crack(part, now)
-    blow = part.under_attack(now)
-    hits = []
-    if blow and blow.at <= now:
-        flight, landed = strikes(blow, now)
-        hits = [(w * (0.3 + 0.4 * noise(key, int((now - blow.at) / 1.35))), landed)]
+    firm, down = _set(part, now)
+    main = builder_ink(part, T)[0]
+    if firm < 1:
+        _pool(c, x, top, w, high, part, now)
+    if firm > 0:
+        lid = round(_head(high) * down)
+        crack = _crack(part, now)
+        _casting(c, x, top, w, high, lid, firm, part, now, crack)
+        if part.status(now) is S.MERGED and firm >= 1 and down <= 0:
+            _finish(c, x, y, w, h, part, f)
+    chosen = f.chosen == part.id
+    if part.status(now) is not S.MERGED or chosen:  # a finished casting has left its mould
+        edge = T.accent if chosen else mix(T.line, main, 0.35 if part.level(now) > 0.02 else 0)
+        for i in range(w):
+            c.px(x + i, top + high - 1, mix(edge, T.bg, 0.25))
+        for j in range(high):
+            c.px(x, top + j, edge)
+            c.px(x + w - 1, top + j, edge)
+
+
+def _pool(c: Canvas, x: int, top: int, w: int, high: int, part: Part, now: float) -> None:
+    """Metal that is still being poured."""
+    key, level = seed(part), part.level(now)
+    if level <= 0.02:
+        return
+    ramp = _heat(T.bg, *builder_ink(part, T))
     depth = level * (high - 0.6)
     for i in range(w):
-        surface = high - depth - _wave(i, w, now, key, 0 if joined is not None and joined > 2.5 else 1, hits) if level > 0.02 else high
-        slip = 0
-        if crack:
-            seam, wide = crack
-            line = w * 0.5 + (w * 0.16) * sin(key)  # where the crack runs, straight down but ragged
-            slip = 1 if i > line and wide > 0.3 else 0
+        surface = high - depth - _wave(i, now, key)
         for j in range(high):
-            under = j - surface - slip
+            under = j - surface
             if under < 0:
                 continue
-            if crack:
-                ragged = line + (noise(key, j) - 0.5) * 6 + (j - high / 2) * 0.8
-                away = abs(i - ragged)
-                if away < 1.3 * wide:
-                    c.px(x + i, top + j, mix(CRIMSON, 0xFFFFFF, seam))
-                    continue
-                crust = mix(mix(ramp[0], 0x120A0E, 0.72 * wide), ramp[1], 0.12 + 0.12 * sin(i * 1.7 + j * 2.9 + key))
-                c.px(x + i, top + j, mix(crust, CRIMSON, max(0.0, 1 - away / 6) * 0.85 * wide))
-                continue
             glow = sin(i * 0.31 + now * 0.9 + key) * sin(j * 0.8 - now * 0.7 + i * 0.1)
-            step = 5 if under < 1 else 4 if under < 1.8 else 2 + (glow > 0.35) - (glow < -0.3)
-            ink = ramp[step]
-            if cooled > 5 and under >= 1.8:  # brushed steel: light above, dark below, with a grain
-                ink = mix(mix(ramp[3], ramp[0], j / high), ramp[2], 0.35 * noise(key, i // 3, j))
-            c.px(x + i, top + j, ink)
-    if joined is not None and 0.6 < joined < 2.4:  # one glint runs over it as it sets
-        at = (joined - 0.6) / 1.8 * (w + 8)
-        for j in range(high):
+            c.px(x + i, top + j, ramp[5 if under < 1 else 4 if under < 1.8 else 2 + (glow > 0.35) - (glow < -0.3)])
+
+
+def _casting(c: Canvas, x: int, top: int, w: int, high: int, lid: int, firm: float, part: Part, now: float, crack) -> None:
+    """The set metal: a dark plate with one light edge. What breaks it goes through to where it is still hot."""
+    main, key = builder_ink(part, T)[0], seed(part)
+    joined = part.joined(now)
+    warm = 0.42 * exp(-part.since(now) / 7) if joined is None else 0.24 * exp(-joined / 1.5)  # it cools while it is tested
+    high_light, low = mix(PLATE_LIGHT, main, 0.05), mix(PLATE_DARK, main, 0.05)
+    blow = part.under_attack(now)
+    hit, landed = None, 99.0
+    if blow and blow.at <= now and ago(blow, now) is None:
+        hit, landed = _struck(blow, key, w, now)
+    seam = _spot(key, 99, w)
+    for j in range(lid, high):
+        k = (j - lid) / max(1, high - 1 - lid)
+        row = mix(mix(high_light, low, k), main, warm)
+        ragged = seam + (noise(key, j) - 0.5) * 3.4 + (j - lid) * 0.35 * (1 if key % 2 else -1)
+        for i in range(w):
+            ink = row
+            if j == lid:
+                ink = mix(row, STEEL_LIGHT, 0.55)
+            elif j == high - 1:
+                ink = mix(row, 0x000000, 0.45)
+            elif i == 0:
+                ink = mix(row, STEEL_LIGHT, 0.28)
+            elif i == w - 1:
+                ink = mix(row, 0x000000, 0.35)
+            if hit is not None and landed < 0.5:  # it rings where it was hit
+                away = ((i - hit) ** 2 + ((j - lid) * 1.3) ** 2) ** 0.5
+                ink = mix(ink, 0xFFFFFF, 0.55 * exp(-landed * 8) * exp(-away / 3.5))
+            if crack:
+                heat, wide = crack
+                away = abs(i - ragged)
+                gap = 1.6 * wide * (1.15 - 0.55 * k)
+                if away < gap:
+                    ink = mix(EMBER, HOT, 0.25 + 0.6 * heat * (1 - away / max(gap, 0.1)))
+                else:
+                    ink = mix(ink, EMBER, 0.6 * wide * exp(-(away - gap) / 2.2))
+            if firm < 1:
+                c.px(x + i, top + j, ink, firm)
+            else:
+                c.px(x + i, top + j, ink)
+    if crack and crack[1] > 0.25:  # what was inside runs out
+        blow = part.broken(now)
+        spread = min(w * 0.34, 1 + (now - blow.judged) * 3.2) * crack[1]
+        foot = seam + (high - lid) * 0.35 * (1 if key % 2 else -1)
+        for i in range(max(1, int(foot - spread)), min(w - 1, int(foot + spread) + 1)):
+            edge = 1 - abs(i - foot) / max(1.0, spread)
+            c.px(x + i, top + high - 2, mix(EMBER, HOT, 0.1 + 0.65 * edge + 0.1 * sin(now * 3 + i)))
+            if edge > 0.55:
+                c.px(x + i, top + high - 3, mix(EMBER, HOT, 0.4 * edge))
+    if joined is not None and 0.8 < joined < 2.4:  # one glint runs over it as it is done
+        at = (joined - 0.8) / 1.6 * (w + high)
+        for j in range(lid, high):
             for d in range(3):
-                c.spark(x + int(at - j - d), top + j, 0xFFFFFF, 0.55 - d * 0.15) if 0 <= at - j - d < w else None
-    if joined is not None and joined > 2.4:
-        if part.builder and h >= 3:  # its maker's mark
-            c.fill(x + (w - 9) // 2, y + (h - 3) // 2, 9, 3, mix(STEEL, T.bg, 0.55))
-            draw_emblem(c, x + (w - WIDTH[False]) // 2, y + (h - 3) // 2, part.builder, AgentVisualState.DONE, T, now, big=False)
-        # rivets
-        for i in (1, w - 2):
-            c.px(x + i, top + 1, STEEL_LIGHT)
-            c.px(x + i, top + high - 2, mix(STEEL, T.bg, 0.4))
-    edge = CRIMSON if crack else T.accent if f.chosen == part.id else mix(T.line, main, 0.5 if level > 0.02 else 0)
-    for i in range(w):  # the lip of the mould
-        c.px(x + i, top + high - 1, mix(edge, T.bg, 0.25))
-    for j in range(high):
-        c.px(x, top + j, edge)
-        c.px(x + w - 1, top + j, edge)
+                if 0 <= at - j - d < w:
+                    c.px(x + int(at - j - d), top + j, 0xFFFFFF, 0.5 - d * 0.14)
+
+
+def _finish(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> None:
+    """Its maker's mark, struck into the plate, and that it passed."""
+    if h < 3 or w < 12:
+        return
+    top, high = y * 2, h * 2
+    for i in (2, w - 3):
+        for j in (2, high - 4) if high >= 10 else ():
+            c.px(x + i, top + j, mix(PLATE_LIGHT, STEEL_LIGHT, 0.4))
+    word = "✓ passed" if part.attacked or f.whole_attacked else "✓ tested"
+    below = h >= 7
+    if part.builder:
+        size = WIDTH[False]
+        row = y + (h - (5 if below else 3) + 1) // 2
+        left = x + (w - size) // 2 if below or w < 22 else x + (w - size - 2 - len(word)) // 2
+        draw_emblem(c, left, row, part.builder, AgentVisualState.DONE, T, f.now, big=False)
+        if below:
+            c.text(x + (w - len(word)) // 2, row + 4, word, STEEL_LIGHT)
+        elif w >= 22:
+            c.text(left + size + 2, row + 1, word, STEEL_LIGHT)
+    elif w > len(word) + 2:
+        c.text(x + (w - len(word)) // 2, y + h // 2, word, STEEL_LIGHT)
+
+
+def _struck(blow, key: int, w: int, now: float) -> tuple[float, float]:
+    """(where the last strike landed, seconds since)."""
+    strike, age = int((now - blow.at) / BEAT), now - blow.at
+    return _spot(key, strike if age % BEAT >= FLIGHT else strike - 1, w), strikes(blow, now)[1]
 
 
 def _crack(part: Part, now: float) -> tuple[float, float] | None:
-    """(how white the seam is, how wide it stands open 0..1)."""
+    """(how hot it still is in there, how wide it stands open), both 0..1."""
     blow = part.broken(now)
     if blow is None:
         return None
     age = now - blow.judged
-    healed = 0.0
-    if part.status(now) is S.BOUNCED:  # the builder is already welding it
-        healed = 0.7 * part.repaired(now)
-    return (0.45 + 0.35 * sin(now * 5 + 1) * exp(-age * 0.2)), ease(age / 0.5) * (1 - healed)
+    healed = 0.85 * part.repaired(now) if part.status(now) is S.BOUNCED else 0.0  # the builder is already welding it
+    return 0.7 + 0.3 * sin(now * 4) * exp(-age * 0.15), ease(age / 0.35) * (1 - healed)
 
 
-def _attack(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor, ports: dict) -> None:
-    now, blow = f.now, part.under_attack(f.now) or part.broken(f.now)
-    if not blow or not blow.agent:
-        return
-    key = seed(part)
-    strike = int((now - blow.at) / 1.35)
-    hx, hy = x + w * (0.3 + 0.4 * noise(key, strike)), (y + 1) * 2
-    judged = ago(blow, now)
-    if judged is None:
+def _attack(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> None:
+    """The rival's hammer over the casting; afterwards the sparks of the break, and of the weld."""
+    now, key = f.now, seed(part)
+    top, high = (y + 1) * 2, (h - 2) * 2
+    lid = _head(high)
+    if (blow := part.under_attack(now)) and blow.agent and ago(blow, now) is None and lid:
+        firm, _ = _set(part, now)
+        if firm < 1 or now < blow.at:
+            return
         flight, landed = strikes(blow, now)
-        if blow.agent in ports:
-            px, py = ports[blow.agent]
-            beam(c, (px, py * 2), (hx, hy), flight, T.agents[blow.agent][0])
-        px = x + w * (0.3 + 0.4 * noise(key, strike if now - blow.at - strike * 1.35 >= 0.6 else strike - 1))
-        sparks(c, px, hy, landed, key + strike, HOT)
-    elif blow.broke and judged < 1.1:
-        for n in range(3):
-            sparks(c, x + w * (0.3 + 0.2 * n), hy + 2, judged - n * 0.08, key + n, CRIMSON, 22, 14)
+        strike = int((now - blow.at) / BEAT)
+        here, before = _spot(key, strike, w), _spot(key, strike - 1, w)
+        tall, half = 3 if lid >= 6 else 2, 4 if w >= 24 else 2
+        if flight:  # over to the next spot while it is up, then down
+            at, drop = before + (here - before) * ease(min(1.0, flight / 0.6)), flight**4
+        else:
+            at, drop = here, max(0.0, 1 - ease(max(0.0, landed - 0.06) / 0.45))
+        at = round(x + min(max(at, half + 1), w - half - 2))
+        low = top + round(drop * (lid - tall))
+        main, light = T.agents[blow.agent]
+        for j in range(top, low):
+            c.px(at, j, mix(STEEL, T.bg, 0.2))
+        for j in range(low, low + tall):
+            for i in range(-half, half + 1):
+                c.px(at + i, j, light if j == low else mix(main, 0x000000, 0.25) if j == low + tall - 1 or i == half else main)
+        spot, landed = _struck(blow, key, w, now)
+        sparks(c, x + spot, top + lid, landed, key + strike, HOT, 10, 7)
+    elif blow := part.broken(now):
+        judged = now - blow.judged
+        seam = x + _spot(key, 99, w)
+        if judged < 1.1:
+            for n in range(3):
+                sparks(c, seam + 2 * (n - 1), top + lid + 1, judged - n * 0.08, key + n, HOT if n else CRIMSON, 18, 12)
+        elif part.status(now) is S.BOUNCED and 0 < (done := part.repaired(now)) < 1 or part.status(now) is S.BOUNCED and judged % 2.2 < 1.4:
+            done = part.repaired(now)
+            beat = now % 0.35
+            line = top + lid + 1 + done * (high - lid - 3)
+            tilt = (line - top - lid) * 0.35 * (1 if key % 2 else -1)
+            c.spark(round(seam + tilt), round(line), 0xFFFFFF, 0.6 + 0.4 * sin(now * 40))
+            sparks(c, seam + tilt, line, beat, int(now / 0.35), 0x9BD4FF, 5, 5)
 
 
 # --- the channels -----------------------------------------------------------------------------------

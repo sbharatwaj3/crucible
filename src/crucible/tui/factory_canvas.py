@@ -33,6 +33,12 @@ class Floor:
     chosen: str = ""  # the part whose details are open
 
     @property
+    def whole_attacked(self) -> bool:
+        """The finished whole has been attacked, and with it every part."""
+        whole = [p for p in self.s.parts.values() if p.attacked]
+        return bool(whole) and max(whole, key=lambda p: p.wave).status(self.now) is S.MERGED
+
+    @property
     def clock(self) -> str:
         seconds = self.elapsed_ms // 1000
         if seconds >= 3600:
@@ -81,6 +87,8 @@ def caption(f: Floor, part: Part) -> str:
         by = step.holder or part.reviewer
         return f"{NAMES[by]} attacks it" if by else "under attack"
     if step.status is S.MERGED:
+        if f.s.staged and not part.attacked and not f.whole_attacked:
+            return f"{tests(part.tests)}, attacked at the end" if part.tests else "joined, attacked at the end"
         return f"joined, {tests(part.tests)}" if part.tests else "joined"
     if step.status in (S.BUILDING, S.CONTRACT) and (step.holder or part.builder):
         return f"{NAMES[step.holder or part.builder]} builds it"

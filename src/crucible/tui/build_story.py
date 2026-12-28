@@ -120,8 +120,9 @@ def draw_strip(c: Canvas, f: Floor, t: Theme) -> None:
 
 FLOOR_HELP = {
     ArenaMode.WARROOM: "This is the foundry. The idea is melted down and runs through channels into moulds. Each mould is one part of "
-    "the program, and it fills while a model builds it, in that model's colour. A strike from above is an attack. If it breaks "
-    "something for real, the casting cracks and is made again. Finished parts turn to steel, and the metal runs on to the next ones.",
+    "the program, and it fills while a model builds it, in that model's colour. Once the metal has set, a rival tests it with a "
+    "hammer in its own colour. If it breaks something for real, the casting cracks, what is inside runs out, and the builder welds it shut. "
+    "Finished parts are steel plates with the mark of their builder, and the metal runs on to the next ones.",
     ArenaMode.TRIBUNAL: "This is a cathedral being glazed. Each window is one part of the program, and its panes appear while a model "
     "builds it, in that model's colour. The stones are attacks. If one breaks something for real, the glass falls out and has to be set "
     "again. Finished windows light up. The big one in the middle puts everything together.",
@@ -135,7 +136,7 @@ FLOOR_HELP = {
 RULES_HELP = (
     ("One builder", "One model builds the whole program, stage by stage, so that everything fits together. If it reaches its limit, another goes on."),
     ("It always runs", "At the end of every stage the tests run and the program is started, its page included. Only then the next stage begins."),
-    ("A rival attacks", "Another model attacks what is risky, and at the end the whole. Everything it can prove is repaired in one go."),
+    ("A rival attacks", "At the end another model attacks the whole, in a large project what is hard as well. It has a few minutes, and everything it can prove is repaired in one go."),
     ("Proof, not opinions", "An attack only counts if it is a test, and we run that test ourselves and see it fail."),
     ("Known problems", "What is still open after that repair, or what nobody would notice, is written down and holds nothing up."),
     ("The limit", "Each size has a limit for how long the models may work. Then it stops and asks, and what is there works."),

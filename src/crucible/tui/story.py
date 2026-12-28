@@ -297,6 +297,7 @@ KEY_HELP = (
     ("i", "your prompt, and how it was understood"),
     ("c", "copy your prompt"),
     ("m", "look at the same debate in another room"),
+    ("a", "how much the picture moves: auto, full, light or still; light is kinder to a busy computer"),
     ("g", "the ideas that were given up, and why"),
     ("t", "everything that was said so far"),
     ("b", "the finished plan"),

@@ -14,6 +14,7 @@ from textual.widgets import Input, Static
 from crucible.contracts import MODE_RULES, ArenaMode, RoundKind
 
 from .arena_canvas import BOLD, Canvas, CanvasView
+from .pace import FPS
 from .stages import MODE_NAMES, STAGES
 from .state import ArenaState
 from .story import KEY_HELP, MEANING, ROOM_HELP, draw_card, draw_prompt, draw_strip
@@ -21,8 +22,6 @@ from .text import wrap
 from .theme import NAMES, THEMES
 from .transcript import transcript
 from .widgets import KeyLine, WhisperBar, centre
-
-FPS = 15
 
 
 def hexes(color: int) -> str:
@@ -64,7 +63,7 @@ class Animated(ModeScreen):
 
     def on_mount(self) -> None:
         super().on_mount()
-        self._fast = self.set_interval(1 / FPS, self.tick, pause=True)
+        self._fast = self.set_interval(1 / FPS, self.beat, pause=True)
         self._slow = self.set_interval(1.0, self.tick)
         self.call_after_refresh(self.wake)
 
@@ -73,6 +72,10 @@ class Animated(ModeScreen):
 
     def moving(self) -> bool:
         raise NotImplementedError
+
+    def beat(self) -> None:
+        if self.app.pace.beat():
+            self.tick()
 
     def tick(self) -> None:
         if self._fast:
@@ -157,6 +160,7 @@ class ArenaScreen(Animated):
         Binding("h", "home", show=False),
         Binding("slash", "whisper", show=False),
         Binding("m", "mode", show=False),
+        Binding("a", "app.motion", show=False),
         Binding("g", "graveyard", show=False),
         Binding("t", "transcript", show=False),
         Binding("b", "blueprint", show=False),

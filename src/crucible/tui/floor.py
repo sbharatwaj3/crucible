@@ -135,6 +135,7 @@ class FloorScreen(Animated):
         Binding("escape", "close", show=False),
         Binding("v", "duel", show=False),
         Binding("m", "mode", show=False),
+        Binding("a", "app.motion", show=False),
         Binding("t", "log", show=False),
         Binding("question_mark", "help", show=False),
         Binding("b", "result", show=False),
@@ -193,7 +194,7 @@ class FloorScreen(Animated):
         out.append(("← →", "look at a part" if roomy else "parts"))
         if f.s.duelling(f.now):
             out.append(("v", "whole floor" if self.show_duel else "the duel"))
-        out += [("m", f"room: {MODE_NAMES[app.mode].lower()}" if roomy else "room"), ("t", "log"), ("?", "help")]
+        out += [("m", f"room: {MODE_NAMES[app.mode].lower()}" if roomy else "room"), *([("a", f"motion: {app.pace.level}")] if roomy else []), ("t", "log"), ("?", "help")]
         if f.s.debrief:
             out.append(("b", "the result"))
         return [*out, *([("h", "home")] if app.can_go_home else []), ("q", "quit")]

@@ -17,6 +17,7 @@ from .factory_canvas import (
     ago,
     beam,
     builder_ink,
+    calm,
     caption,
     draw_crew,
     draw_rules,
@@ -215,7 +216,7 @@ def _window(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> 
         _, landed = strikes(blow, now)
         strike = int((now - blow.at) / 1.35)
         shock = (*_hit(part, w, high, strike if (now - blow.at) % 1.35 >= 0.6 else strike - 1), landed)
-    sweep = (now * 5 + key) % (high * 4)
+    sweep, slow = (now * 5 + key) % (high * 4), calm(c, now)
     frame = CRIMSON if broken else T.accent if f.chosen == part.id or lit > 0 else 0x6B5B2A if level > 0.02 else 0x3D3520
     for px, py in outline:
         c.px(x + px, top + py, mix(frame, T.bg, 0.15 if lit else 0.35))
@@ -237,9 +238,9 @@ def _window(c: Canvas, x: int, y: int, w: int, h: int, part: Part, f: Floor) -> 
             c.px(x + px, top + py, NIGHT)
             continue
         color = colors[shades[pane]]
-        glow = 0.40 + 0.06 * sin(now * 0.8 + pane) + 0.6 * lit
+        glow = 0.40 + 0.06 * sin(slow * 0.8 + pane) + 0.6 * lit
         if lit:
-            glow += 0.10 * sin(now * 1.1 + pane * 1.7) + 0.22 * max(0.0, 1 - abs(px + py * 0.6 - sweep) / 4)
+            glow += 0.10 * sin(slow * 1.1 + pane * 1.7) + 0.22 * max(0.0, 1 - abs(px + py * 0.6 - sweep) / 4)
         ink = mix(NIGHT, color, min(1.0, glow))
         if glow > 1:
             ink = mix(ink, 0xFFFFFF, min(0.5, glow - 1))
@@ -296,7 +297,7 @@ def _floor(c: Canvas, m: int, y: int, rows: int, f: Floor, places: list) -> None
         words = f" {base.title}: {caption(f, base)} "
         if joined is None or joined < 6:
             centre(c, 0, c.w, y, words, T.text, T.raised, BOLD)
-    first, last = (y + 1) * 2, (y + rows) * 2
+    first, last, slow = (y + 1) * 2, (y + rows) * 2, calm(c, now)
     shine = []
     for part, x, _, w, _ in places:
         joined = part.joined(now)
@@ -312,7 +313,7 @@ def _floor(c: Canvas, m: int, y: int, rows: int, f: Floor, places: list) -> None
                 if away >= 1:
                     continue
                 pane = noise(key, int((px - x - shift) / half * 4 + 9), int(depth * 3))
-                dapple = 0.55 + 0.45 * sin(now * 0.7 + pane * 9)
+                dapple = 0.55 + 0.45 * sin(slow * 0.7 + pane * 9)
                 c.spark(px, py, main if pane < 0.6 else light, k * (1 - away**4) * (0.95 - 0.6 * depth) * dapple)
 
 

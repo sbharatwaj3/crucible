@@ -16,6 +16,7 @@ from .factory_canvas import (
     ago,
     beam,
     builder_ink,
+    calm,
     caption,
     draw_break,
     draw_crew,
@@ -105,7 +106,7 @@ def _places(c: Canvas, m: int, y: int, h: int, f: Floor, roomy: bool) -> dict[st
 
 def _glow(c: Canvas, m: int, y: int, h: int, f: Floor, boxes: dict, roomy: bool) -> list:
     """What throws light on the floor: the pot, and every casting that is still hot."""
-    now, pot = f.now, 20 if roomy else 9
+    now, pot = calm(c, f.now), 20 if roomy else 9
     flicker = 0.9 + 0.1 * sin(now * 7) * sin(now * 2.3)
     out = [(m + pot / 2, y + h / 2, pot * 1.5, 0xB5672E, 0.30 * flicker)]
     for part in f.s.parts.values():

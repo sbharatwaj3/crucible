@@ -1,0 +1,134 @@
+"""How much the pictures move, and how little of the screen is sent for it."""
+
+import build_script
+import pytest
+from test_v2_tui import BuildScript
+
+from crucible import settings
+from crucible.contracts import ArenaMode
+from crucible.tui import WarRoomApp
+from crucible.tui.arena_canvas import Canvas
+from crucible.tui.build_state import BuildState
+from crucible.tui.factory_canvas import Floor
+from crucible.tui.floor import FLOORS
+from crucible.tui.pace import FPS, LIGHT, SLOWEST, WINDOW, Pace
+
+
+class Computer:
+    """A clock and a processor in the test's hands."""
+
+    def __init__(self, load=0.1, late=1.0):
+        self.now, self.used, self.load, self.late = 100.0, 0.0, load, late
+
+    def run(self, pace, seconds):
+        drawn = beats = 0
+        for _ in range(round(seconds * FPS)):
+            self.now += self.late / FPS
+            self.used += self.load / pace.every * self.late / FPS
+            drawn += pace.beat()
+            beats += 1
+        return drawn / beats
+
+
+def pace_on(computer, level="auto"):
+    return Pace(level, wall=lambda: computer.now, own=lambda: computer.used)
+
+
+def test_a_computer_with_room_shows_everything():
+    computer = Computer(load=0.2)
+    pace = pace_on(computer)
+    assert computer.run(pace, 20) == 1 and not pace.plain
+
+
+def test_a_computer_that_has_trouble_gets_fewer_pictures_and_no_sparks():
+    computer = Computer(load=0.7)
+    pace = pace_on(computer)
+    computer.run(pace, 20)
+    assert 1 < pace.every <= SLOWEST and 0.7 / pace.every <= 0.30 and pace.plain == (pace.every >= LIGHT)
+    busy = Computer(load=0.05, late=2.5)  # our own share is small, something else has the computer
+    pace = pace_on(busy)
+    busy.run(pace, 20)
+    assert pace.every == SLOWEST and pace.plain
+    busy.late = 1.0
+    busy.run(pace, 60)
+    assert pace.every == 1  # and back once there is room
+
+
+def test_it_does_not_go_up_and_down():
+    computer, seen = Computer(load=0.4), []
+    pace = pace_on(computer)
+    for _ in range(60):
+        computer.run(pace, 2)
+        seen.append(pace.every)
+    assert len(set(seen[3:])) == 1
+
+
+def test_a_rest_says_nothing_about_the_computer():
+    computer = Computer(load=0.2)
+    pace = pace_on(computer)
+    for _ in range(8):
+        computer.run(pace, 1)
+        computer.now += 60
+    assert pace.every == 1
+
+
+@pytest.mark.parametrize(("level", "share"), [("full", 1), ("light", 1 / LIGHT)])
+def test_a_level_somebody_chose_stays(level, share):
+    computer = Computer(load=5, late=3)
+    pace = pace_on(computer, level)
+    assert computer.run(pace, 20) == pytest.approx(share, abs=0.01)
+
+
+async def test_a_key_changes_it_and_it_is_remembered():
+
+    app = WarRoomApp(BuildScript([e for e in build_script.script() if e.event_type != "gate_decided"][:40], hold=True))
+    async with app.run_test(size=(140, 44)) as pilot:
+        await pilot.pause(0.2)
+        assert app.pace.level == "auto"
+        for level in ("full", "light", "still", "auto"):
+            await pilot.press("a")
+            assert app.pace.level == level == settings.load().motion
+            assert app.still == (level == "still")
+
+
+def pictures(mode, plain=False, size=(160, 44)):
+    end = build_script.script()[-1].timestamp_ms / 1000 * 0.6
+    state = BuildState()
+    for event in build_script.script(mode=mode):
+        if event.timestamp_ms / 1000 <= end:
+            state.apply(event, event.timestamp_ms / 1000)
+    canvas = Canvas(*size)
+    canvas.plain = plain
+    for i in range(WINDOW):
+        FLOORS[mode].draw(canvas, Floor(state, end + i / FPS))
+        yield canvas, canvas.flush()
+
+
+@pytest.mark.parametrize("mode", list(ArenaMode))
+def test_only_a_small_part_of_the_screen_is_sent_with_each_picture(mode):
+    sent = [sum(b - a for _, a, b in dirty) for _, dirty in pictures(mode)][1:]
+    assert sum(sent) / len(sent) / (160 * 44) < 0.15
+
+
+def test_what_is_sent_makes_the_whole_picture():
+    """Somebody who only ever receives the changed stretches sees the same as the canvas."""
+    seen = [[None] * 160 for _ in range(44)]
+    for canvas, dirty in pictures(ArenaMode.WARROOM):
+        for y, a, b in dirty:
+            for x in range(a, b):
+                i = y * 160 + x
+                seen[y][x] = (canvas.ch[i], canvas.fg[i], canvas.bg[i], canvas.at[i])
+    for y in range(44):
+        row = slice(y * 160, (y + 1) * 160)
+        assert seen[y] == list(zip(canvas.ch[row], canvas.fg[row], canvas.bg[row], canvas.at[row], strict=True))
+
+
+def test_a_wide_character_is_never_sent_in_halves():
+    c = Canvas(40, 1)
+    c.clear(0)
+    c.text(10, 0, "日本", 0xFFFFFF)
+    c.flush()
+    c.clear(0)
+    c.text(10, 0, "日木", 0xFFFFFF)
+    (_, a, b), *rest = c.flush()
+    assert not rest and a <= 12 and b >= 14

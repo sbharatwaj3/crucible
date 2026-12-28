@@ -11,6 +11,7 @@ from textual.app import App
 from textual.theme import Theme as TextualTheme
 from textual.worker import Worker
 
+from crucible import settings
 from crucible.contracts import (
     AgentId,
     ArenaEvent,
@@ -32,6 +33,7 @@ from .folder import FolderScreen
 from .home import HomeScreen
 from .launch_gate import LaunchGateScreen
 from .order import OrderScreen
+from .pace import LEVELS, Pace
 from .reel import Reel
 from .reveal import RevealScreen
 from .screens import ArenaScreen, QuitScreen
@@ -72,6 +74,7 @@ class WarRoomApp(App):
     CSS_PATH = "crucible.tcss"
     TITLE = "crucible"
     ENABLE_COMMAND_PALETTE = False
+    pace_was_still = False
     explain = True  # open a card at each step; tests of the rooms themselves turn it off
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (130, "-wide")]
 
@@ -88,6 +91,8 @@ class WarRoomApp(App):
         for each in ArenaMode:
             self.register_theme(_textual_theme(each))
         self.session, self.desk, self.opening, self._time = session, desk, start, clock
+        self.pace = Pace()
+        self._set_motion(settings.load().motion)
         self.ready: list[AgentId] = desk.installed() if desk else []
         self._frozen_at: float | None = None  # the picture stands still from here; the models do not
         self._lost = 0.0  # seconds spent frozen so far
@@ -119,6 +124,26 @@ class WarRoomApp(App):
     @property
     def frozen(self) -> bool:
         return self._frozen_at is not None
+
+    def _set_motion(self, level: str) -> None:
+        self.pace.set(level)
+        if level == "still":
+            self.animation_level = "none"
+        elif self.pace_was_still:
+            self.animation_level = "full"
+        self.pace_was_still = level == "still"
+
+    def action_motion(self) -> None:
+        """The next level, and it is remembered."""
+        levels = list(LEVELS)
+        level = levels[(levels.index(self.pace.level) + 1) % len(levels)]
+        self._set_motion(level)
+        saved = self.desk.settings if self.desk else settings.load()
+        saved.motion = level
+        settings.save(saved)
+        self.notify(f"Motion: {level}, {LEVELS[level]}", markup=False)
+        if wake := getattr(self.screen, "wake", None):
+            wake()
 
     @property
     def still(self) -> bool:

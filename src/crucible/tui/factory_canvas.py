@@ -280,6 +280,12 @@ def pulse(now: float, rate: float = 1.0) -> float:
     return 0.5 + 0.5 * sin(now * rate * 6.283)
 
 
+def calm(c: Canvas, now: float) -> float:
+    """Time in steps, for what only shimmers over a large ground: every step has the terminal paint all of it anew."""
+    rate = 1 if c.plain else 3
+    return int(now * rate) / rate
+
+
 def light(c: Canvas, sources: list[tuple[float, float, float, int, float]], y0: int, y1: int) -> None:
     """Warm the empty ground: (cell x, cell y, radius in cells, colour, strength 0..1). Rows y0..y1 only.
     Call it before anything is drawn there."""
@@ -298,6 +304,8 @@ def light(c: Canvas, sources: list[tuple[float, float, float, int, float]], y0: 
 
 def embers(c: Canvas, x: float, y: float, spread: float, now: float, key: int, color: int, count: int, rise: float = 16) -> None:
     """Sparks that drift up from pixel row y, each on its own endless round."""
+    if c.plain:
+        return
     for i in range(count):
         life = 1.8 + 2.4 * noise(key, i, 5)
         phase = now / life + noise(key, i, 6)

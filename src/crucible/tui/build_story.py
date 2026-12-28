@@ -147,6 +147,7 @@ KEY_HELP = (
     ("← →", "look at one part: what it is for, its checks, its attacks"),
     ("space", "freeze the picture; the models keep working"),
     ("m", "look at the same build in another room"),
+    ("a", "how much the picture moves: auto, full, light or still; light is kinder to a busy computer"),
     ("t", "everything that happened so far"),
     ("q", "stop; what has joined is kept, and you can go on later"),
 )

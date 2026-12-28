@@ -19,6 +19,7 @@ from textual.widget import Widget
 from .theme import THEMES, Theme
 
 BOLD, ITALIC, UNDER, STRIKE = 1, 2, 4, 8
+NEAR = 8  # unchanged cells between two changes that are not worth a stretch of their own
 
 
 def mix(a: int, b: int, k: float) -> int:
@@ -81,6 +82,7 @@ class Canvas:
         self._shown: list[tuple | None] = [None] * height
         self.strips = [Strip.blank(width) for _ in range(height)]
         self._wide = False  # a two-cell character was written since the last clear
+        self.plain = False  # leave out what only sparkles
 
     def clear(self, bg: int) -> None:
         n, self._wide = self.w * self.h, False
@@ -155,7 +157,7 @@ class Canvas:
         return "".join(" " if self.ch[k] == "▀" and self.fg[k] == self.bg[k] else self.ch[k] for k in cells)
 
     def flush(self) -> list[tuple[int, int, int]]:
-        """Rebuild the strips of changed rows; returns (row, first column, end column) for each."""
+        """Rebuild the strips of changed rows; returns (row, first column, end column) for each stretch that changed."""
         dirty = []
         for y in range(self.h):
             a, b = y * self.w, (y + 1) * self.w
@@ -163,14 +165,19 @@ class Canvas:
             old = self._shown[y]
             if row == old:
                 continue
-            x0, x1 = 0, self.w
             if old:
-                pairs = [(new, was) for new, was in zip(row, old, strict=True) if new != was]
-                while all(new[x0] == was[x0] for new, was in pairs):
-                    x0 += 1
-                while all(new[x1 - 1] == was[x1 - 1] for new, was in pairs):
-                    x1 -= 1
-            dirty.append((y, x0, x1))
+                changed = [x for x, (new, was) in enumerate(zip(zip(*row, strict=True), zip(*old, strict=True), strict=True)) if new != was]
+                if self._wide:  # the two halves of a wide character go together
+                    changed = sorted({x + d for x in changed for d in (-1, 0, 1) if 0 <= x + d < self.w})
+                start = end = changed[0]
+                for x in changed:
+                    if x - end > NEAR:
+                        dirty.append((y, start, end + 1))
+                        start = x
+                    end = x
+                dirty.append((y, start, end + 1))
+            else:
+                dirty.append((y, 0, self.w))
             self._shown[y] = row
             self.strips[y] = self._strip(*row)
         return dirty
@@ -219,6 +226,7 @@ class CanvasView(Widget):
             return
         if (width, height) != (self.canvas.w, self.canvas.h):
             self.canvas = Canvas(width, height)
+        self.canvas.plain = self.app.pace.plain
         theme = THEMES[self.app.mode]
         try:
             if width < self.SMALLEST[0] or height < self.SMALLEST[1]:
@@ -230,7 +238,7 @@ class CanvasView(Widget):
             self.log.error(f"cannot draw {self!r}: {error!r}")
             self._say(theme, "This moment could not be drawn. The run goes on; m shows it another way.")
         dirty = self.canvas.flush()
-        self.repainted = len(dirty)
+        self.repainted = len({y for y, _, _ in dirty})
         if dirty:
             self.refresh(*(Region(x0, y, x1 - x0, 1) for y, x0, x1 in dirty))
 

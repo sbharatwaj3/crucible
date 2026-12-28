@@ -15,9 +15,11 @@ from crucible.contracts import (
     DuelOutcome,
     ExecutionPlan,
     GauntletVerdict,
+    KnownProblem,
     PipelineEntryKind,
     ProviderQuotaState,
     RepoProfile,
+    Spent,
     UserDirective,
     WorktreeTask,
 )
@@ -79,6 +81,8 @@ class Build(BaseModel):
     verdicts: list[GauntletVerdict] = Field(default_factory=list)
     duels: list[DuelOutcome] = Field(default_factory=list)
     stats: list[ProviderQuotaState] = Field(default_factory=list)
+    known: list[KnownProblem] = Field(default_factory=list)
+    spent: list[Spent] = Field(default_factory=list)
 
 
 class Checkpoints:

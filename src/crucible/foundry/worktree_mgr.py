@@ -32,7 +32,7 @@ from .checks import run_command
 HOME = ".crucible_wt"
 DUELS = ".crucible_duels"
 INTEGRATION = "integration"
-IGNORED = (f"{HOME}/", f"{DUELS}/", ".venv/", "node_modules/", "__pycache__/", ".pytest_cache/", "pytest-cache-files-*/")
+IGNORED = (f"{HOME}/", f"{DUELS}/", ".warroom/", ".venv/", "node_modules/", "__pycache__/", ".pytest_cache/", "pytest-cache-files-*/")
 GIT_SECONDS = 600
 SETUP_SECONDS = 900
 PATIENCE = (0.0, 0.1, 0.2, 0.4, 0.8, 1.5, 3.0)  # waits between tries while Windows holds a file

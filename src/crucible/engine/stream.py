@@ -123,6 +123,11 @@ class AgentFeed:
             self._note_model(self._agent, event.payload.get("model", ""))
         elif event.event_type == "agent_stream_chunk" and not self._own_concepts:
             self.emit("agent_stream_chunk", detail=event.detail)
+        elif event.event_type == "model_usage":
+            # The one who writes the blueprint is usually the champion's author, so nobody is named there.
+            last = self._kind == RoundKind.SYNTHESIS
+            payload = event.payload | {"model": ""} if last else event.payload
+            self._stream.emit("model_usage", agent=None if last else self._agent, round_kind=self._kind, payload=payload)
         elif event.event_type == "web_search":
             search = (event.payload.get("kind", "search"), event.url_or_query or "")
             if search != self._last_search and not self.is_telling(f"{event.summary} {search[1]}"):

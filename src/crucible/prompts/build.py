@@ -287,7 +287,8 @@ def fix(
     """`tests` holds the source of the failing tests, by path."""
     attacked = any(f.reproducer_file for f in failures)
     disagree = (
-        "- If a rival's test demands something that contradicts the description of the part, leave the code as it is and answer with the sentence it contradicts. Somebody independent will then decide. Do this only when they really contradict each other, not when the description is silent and the test is reasonable."
+        "- All of these are repaired now, in one go. This is the only repair for them, and nobody attacks the part again afterwards, so check the neighbours of each case yourself.\n"
+        "- If a rival's test demands something that contradicts the description of the part, leave the code as it is and answer with the sentence it contradicts. It is then written down as an open point."
         if attacked
         else ""
     )
@@ -307,7 +308,7 @@ def fix(
                 None,
                 (
                     "## How to work\n",
-                    "- Find the cause before you change anything, and repair the cause. The rival comes back with the neighbours of this case.",
+                    "- Find the cause before you change anything, and repair the cause.",
                     "- Add a test of your own for it in your own test file." + (" Do not edit the rival's test." if attacked else ""),
                     disagree,
                 ),
@@ -326,35 +327,27 @@ def triage(
     attempt: int,
     trouble: str,
     failures: Sequence[ProofFailure],
-    tests: Mapping[str, str],
     diff: str,
-    objection: str = "",
 ) -> str:
-    attacks = [f.reproducer_file for f in failures if f.reproducer_file]
-    choice = (
-        "- The code is wrong: the description, read by a sensible person, asks for what the test checks. Repair the code, in the files of the part, and leave the test alone.\n"
-        f"- The test is wrong: it demands something the description rules out, or something nobody could have known from it. Delete that test file and change nothing else. You may delete only: {', '.join(f'`{a}`' for a in attacks)}.\n\n"
-        "If the description is silent and the test asks for something a user would plainly expect, the code is wrong."
-        if attacks
-        else "Repair the code, in the files of the part."
+    task_now = (
+        "Find the cause before you change anything, and repair the cause, in the files of the part."
         if failures
         else "What was wrong has been undone. Make the part work within its own files; if it already does, change nothing."
     )
     return _join(
         _head("triage", task, attempt),
         f"# Second opinion on one part of {plan.project_name}: {task.title}",
-        "One engineer built this part, another one broke it, and they are not getting any further. You have done neither. Decide who is right, and settle it. Nobody comes after you: if the tests still fail when you are done, the part is given up.",
+        "One engineer built this part and could not get it to hold. You see it for the first time, which is your advantage. Nobody comes after you: if the tests still fail when you are done, the part is given up.",
         f"## What is wrong\n\n{_quote(trouble)}",
-        *(_failure(f, tests) for f in failures),
-        f"## What the builder says\n\n{_quote(objection)}" if objection else "",
+        *(_failure(f, {}) for f in failures),
         _project(plan, task),
         _assignment(task),
         f"## What was built\n\n{_fence(diff)}",
         _commands(plan),
         _rules(rules),
-        f"## Decide\n\n{choice}",
-        _ground_rules(plan).replace("Never weaken, skip or delete a test", "Except as allowed above, never weaken, skip or delete a test"),
-        "Answer in at most three short sentences for somebody who does not program. Start with \"The code was wrong:\" or \"The test was wrong:\", then the reason. Do not write \"I\".",
+        f"## What to do\n\n{task_now}",
+        _ground_rules(plan),
+        "Answer in at most three short sentences for somebody who does not program: what was wrong, and what happens now instead. Do not write \"I\".",
     )
 
 

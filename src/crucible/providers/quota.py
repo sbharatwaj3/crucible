@@ -18,6 +18,8 @@ from crucible.contracts import (
 )
 
 BACKOFF_MINUTES = (5, 15, 45)  # when a CLI does not say how long, one step more each time in a row
+MINUTE = 60_000
+JUST_PAST = 10 * MINUTE  # a promise this old is a clock that runs a little ahead, not a wrong one
 LONGEST_NAP = 30.0  # seconds; a laptop that was asleep must not oversleep its own timer
 _RESTING, _OFFLINE = ProviderQuotaStatus.COOLDOWN, ProviderQuotaStatus.OFFLINE
 
@@ -95,9 +97,12 @@ class QuotaManager:
     def _rest_until(self, agent: AgentId, promised: int | None) -> int:
         strikes = self._strikes[agent]
         self._strikes[agent] += 1
-        guess = self._now() + BACKOFF_MINUTES[min(strikes, len(BACKOFF_MINUTES) - 1)] * 60_000
+        guess = self._now() + BACKOFF_MINUTES[min(strikes, len(BACKOFF_MINUTES) - 1)] * MINUTE
+        if promised and -JUST_PAST <= promised - self._now() <= 0:
+            return self._now() + 2 * MINUTE
         if not promised or promised <= self._now():
             return guess
+        promised += MINUTE  # CLIs round down: at the very minute they still refuse
         return max(promised, guess) if strikes else promised  # it has been wrong before
 
     def credit(self, agent: AgentId, *, tasks: int = 0, kills: int = 0, duels: int = 0) -> None:

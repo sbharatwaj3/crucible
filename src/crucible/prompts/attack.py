@@ -12,6 +12,7 @@ from crucible.contracts import UserDirective, WorktreeTask, files_marker, work_m
 from .templates import _bullets, _field, _join, _quote
 
 UNPROVEN = "UNPROVEN:"
+MINOR = "MINOR:"
 NOTHING_FOUND = "NOTHING FOUND"
 
 TITLE = """\
@@ -19,7 +20,9 @@ TITLE = """\
 
 Somebody has just finished the part of a program described below. Their own tests pass, and those tests check what they thought of. Your job is what they did not think of. Assume there is a bug, because there usually is, and find it before a user does.
 
-One thing counts here: a test that fails because the part breaks a promise. The orchestrator runs your file itself, twice, and believes only the exit code. Opinions, style, naming and "this could be cleaner" count for nothing. If your test proves a bug, the part goes back to its builder with your file attached. If it proves nothing, the part is joined to the program, and any bug you missed goes in with it."""
+One thing counts here: a test that fails because the part breaks a promise. The orchestrator runs your file itself, twice, and believes only the exit code. Opinions, style, naming and "this could be cleaner" count for nothing. This is the only attack there will be. Whatever your tests prove goes back to the builder once, all of it together, and is repaired in one go. A bug you leave out stays in.
+
+Look for bugs that somebody would notice: a wrong result, lost work, something that hangs, a screen that misleads, a promised thing that is missing. A click that is off by a billionth of a pixel is real and does not matter. Leave such things out of the tests; there is a place for them in your last message."""
 
 DUEL_TITLE = """\
 # Break every version of this part
@@ -44,7 +47,7 @@ METHOD = """\
    - **Missing requirements.** Go through the promises one by one and look for the code that keeps each. A promise nobody implemented is the best find of all.
    - **Limits.** Rounding, overflow, time zones, daylight saving, leap days; growth that is fine for ten items and hopeless for the size that was promised.
 3. Try the three most promising ones first. Run them, read what happens, and follow whatever surprises you. When a test fails, ask whether the part is wrong or the test is. If you cannot point at the promise it breaks, drop it.
-4. Keep the sharpest tests: three to eight, each about one promise. One real bug, shown in five clear lines, beats twenty variations."""
+4. Do not stop at the first bug. Go on until you have looked everywhere that matters, then keep one test for each separate bug, up to ten, and a few for the hardest promises that held. Two tests for the same bug are one too many."""
 
 RULES = """\
 ## The file
@@ -73,7 +76,8 @@ Then say so with tests. Leave a file of passing tests for the hardest promises y
 Finish with a few plain lines for somebody who does not write code. Do not write "I" or "we".
 
 - First, one sentence: what breaks and when, for example "A refund of zero is accepted, although the plan forbids it." If nothing broke, write exactly `{nothing}`.
-- Then, only if you are really worried about something you could not show with a test, one line for each, starting with `{unproven}`. These are written down and decide nothing."""
+- Then one line for each bug that is real but that nobody would notice by using the program, starting with `{minor}`. These are written down and hold nothing up.
+- Then, only if you are really worried about something you could not show with a test, one line for each, starting with `{unproven}`. These decide nothing."""
 
 
 def attack_prompt(
@@ -110,5 +114,5 @@ def attack_prompt(
                "whatever the repair may have broken", _bullets(list(earlier))),
         METHOD,
         rules,
-        ENDING.format(nothing=NOTHING_FOUND, unproven=UNPROVEN),
+        ENDING.format(nothing=NOTHING_FOUND, unproven=UNPROVEN, minor=MINOR),
     )

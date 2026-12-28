@@ -15,6 +15,7 @@ from .models import AgentId, ArenaMode
 FOUNDATION = "foundation"  # node ids every plan has; what lies between them is the architect's
 ASSEMBLY = "assembly"
 Stack = Literal["python", "node", "other"]
+Size = Literal["quick", "normal", "full"]
 Role = Literal["contracts", "worker", "integration"]
 
 
@@ -102,14 +103,15 @@ class WorktreeTask(BaseModel):
     is_duel: bool = False
     status: NodeStatus = NodeStatus.PENDING
     bounce_count: int = 0
-    max_bounces: int = 2
+    max_bounces: int = 3  # two for its own failing tests, one for what a rival found
     branch_name: str = ""
     worktree_path: str = ""
     commit_sha: str | None = None
     files_changed: list[str] = Field(default_factory=list)
     last_failure_summary: str | None = None
     blurb: str = ""  # added: what this part does, in one plain sentence for whoever is watching
-    high_risk: bool = False  # added: the architect suggests a duel; the user decides at the gate
+    high_risk: bool = False  # added: the hard part. It gets the strongest model, and the user may hold a duel over it
+    attacked: bool = True  # added: whether a rival tries to break it before it is joined
 
 
 class ExecutionPlan(BaseModel):
@@ -121,6 +123,9 @@ class ExecutionPlan(BaseModel):
     tasks: list[WorktreeTask]
     mode: ArenaMode = ArenaMode.WARROOM
     packages: list[str] = Field(default_factory=list)  # added: third-party packages we will install
+    size: Size | None = None  # added: how big the project is taken to be; None for a feature
+    design: str = ""  # added: what the one builder of a staged build has to know throughout
+    start_check: str = ""  # added: a command that shows whether it starts, without opening anything
 
     def task(self, node_id: str) -> WorktreeTask:
         return next(t for t in self.tasks if t.node_id == node_id)
@@ -132,6 +137,7 @@ class GateDecision(BaseModel):
     approved: bool
     duels: list[str] = Field(default_factory=list)  # node ids; replaces what the plan had
     constraints: list[str] = Field(default_factory=list)  # rules added at the gate
+    size: Size | None = None  # added: plan it again in this size instead
 
 
 class ProofFailure(BaseModel):
@@ -144,6 +150,27 @@ class ProofFailure(BaseModel):
     stderr_tail: str
     root_cause_summary: str  # one line a person can read
     tests_failed: int = 0  # added
+    failed: list[str] = Field(default_factory=list)  # added: every failing test, in words
+
+
+class KnownProblem(BaseModel):
+    """A bug that is written down instead of holding up the build."""
+
+    node_id: str
+    text: str
+    minor: bool = False  # nobody would notice it by using the program
+
+
+class Spent(BaseModel):
+    """What one model has used up in a run. Tokens are what its CLI reported; a turn that was cut off reports none."""
+
+    agent: AgentId
+    model: str = ""
+    turns: int = 0
+    ms: int = 0  # time it was working
+    fresh: int = 0  # tokens read for the first time
+    cached: int = 0  # tokens read again, which cost a fraction
+    written: int = 0
 
 
 class GauntletVerdict(BaseModel):
@@ -155,6 +182,7 @@ class GauntletVerdict(BaseModel):
     scope_violation_files: list[str] = Field(default_factory=list)
     proven_failures: list[ProofFailure] = Field(default_factory=list)
     ignored_unproven_notes: list[str] = Field(default_factory=list)
+    minor: list[str] = Field(default_factory=list)  # added: real, but nobody would notice by using the program
     reviewer_summary: str = ""
     tests_run: int = 0  # added
     attack_files: list[str] = Field(default_factory=list)  # added: kept in the repository once the part passes
@@ -218,6 +246,8 @@ class BuildDebrief(BaseModel):
     how_to_run: str = ""  # added: one command, or what to open
     blocked_nodes: list[str] = Field(default_factory=list)  # added: never started
     unreviewed_nodes: list[str] = Field(default_factory=list)  # added: joined without an attack
+    known_problems: list[KnownProblem] = Field(default_factory=list)  # added: joined with these, worst first
+    spent: list[Spent] = Field(default_factory=list)  # added
 
 
 class PartDraft(BaseModel):
@@ -247,3 +277,42 @@ class PlanDraft(BaseModel):
     assembly_globs: list[str] = Field(description="Entry point, README and end-to-end test.")
     assembly_instructions: str
     how_to_run: str = Field(description="The one command that starts the finished thing.")
+
+
+class SizeReading(BaseModel):
+    """How big a project is, before anybody plans it."""
+
+    size: Size
+    why: str = Field(description="One plain sentence for the person who asked, at most 20 words.")
+
+
+class Proposal(BaseModel):
+    """How one model would go about it. It is asked once; whoever draws up the plan takes the best of each."""
+
+    approach: str = Field(description="The design you would choose and why, in at most 200 words.")
+    first_version: str = Field(description="The smallest version that already runs and shows the idea.")
+    hardest_part: str = Field(description="What is most likely to go wrong, and how you would settle it early.")
+    leave_out: list[str] = Field(description="What you would not build, at most 5.")
+
+
+class StageDraft(BaseModel):
+    """One stage of a build. The program runs at the end of each."""
+
+    title: str = Field(description="At most 3 plain words.")
+    blurb: str = Field(description="What a person can do after it that they could not do before. At most 14 words.")
+    instructions: str = Field(description="What to add in this stage and what matters about it. Goals, not code.")
+    acceptance_checks: list[str] = Field(description="2 to 6 facts that can be checked.")
+    hard: bool = Field(description="True only where an ordinary model would probably get it wrong.")
+
+
+class StagedDraft(BaseModel):
+    """What the architect returns for a new program. One builder goes through the stages in order."""
+
+    project_name: str = Field(description="kebab-case, usable as a folder name.")
+    summary: str = Field(description="What will exist when this is done, in two plain sentences.")
+    stack: Literal["python", "node"]
+    packages: list[str] = Field(description="Third-party packages that are really needed. Prefer none.")
+    design: str = Field(description="What holds for every stage: structure, data, look, rules, and what is left out.")
+    stages: list[StageDraft] = Field(min_length=1, max_length=8)
+    how_to_run: str = Field(description="The one command that starts the finished thing.")
+    start_check: str = Field(description="The same start for an automatic check: it opens no window or browser.")

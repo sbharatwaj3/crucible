@@ -72,6 +72,13 @@ def child_env() -> dict[str, str]:
     return env
 
 
+def scratch_home() -> Path:
+    """For throwaway folders that a sandboxed CLI has to get into. Not in %TEMP%: Codex may write there anyway, so a
+    success would prove nothing. Not made by `tempfile`: on Windows its folders are private to the user."""
+    database = os.environ.get("CRUCIBLE_DB")
+    return (Path(database).parent if database else Path.home() / ".crucible") / "tmp"
+
+
 def unwrap_shim(path: Path) -> list[str] | None:
     """What an npm .cmd shim really runs. cmd.exe would mangle the quotes in an inline JSON schema."""
     if path.suffix.lower() not in (".cmd", ".bat"):
@@ -352,6 +359,7 @@ class Turn:
         self.events: list[ArenaEvent] = []
         self.answer_value: Any = None
         self.error: str | None = None
+        self.usage: tuple[int, int, int] = (0, 0, 0)  # tokens: read for the first time, read again, written
         self._state: AgentVisualState | None = None
         self._chunker = Chunker()
         self.new_block()
@@ -653,10 +661,15 @@ class CliProvider:
                 await drain()
 
         await drain()
-        proc = await run_streaming(command, stdin=stdin, env=child_env(), cwd=cwd, timeout=remaining, on_line=on_line)
-        turn.flush()
-        await drain()
-        return proc
+        start = time.monotonic()
+        try:
+            return await run_streaming(command, stdin=stdin, env=child_env(), cwd=cwd, timeout=remaining, on_line=on_line)
+        finally:  # a turn that was cut off has cost something too
+            fresh, cached, written = turn.usage
+            turn.flush()
+            turn.emit("model_usage", payload={"model": self.model_label or self.model or "", "fresh": fresh, "cached": cached,
+                                              "written": written, "ms": round((time.monotonic() - start) * 1000)})
+            await drain()
 
     async def health_check(self) -> ProviderHealth:
         command = self.locate()

@@ -87,6 +87,10 @@ class Checker(Protocol):
         """(tests passed, what failed). The project's whole suite in one checkout."""
         ...
 
+    async def starts(self, path: Path, profile: RepoProfile, command: str) -> ProofFailure | None:
+        """Whether the program comes up and stays up, or ends well. None if it does."""
+        ...
+
     async def attack(
         self,
         task: WorktreeTask,

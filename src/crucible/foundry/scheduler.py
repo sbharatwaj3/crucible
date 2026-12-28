@@ -12,6 +12,7 @@ import dataclasses
 import logging
 import re
 import sqlite3
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -39,6 +40,7 @@ from crucible.contracts import (
     GauntletVerdict,
     IdeationBrief,
     Keeper,
+    KnownProblem,
     NodeStatus,
     PipelineEntryKind,
     PlanDraft,
@@ -47,6 +49,7 @@ from crucible.contracts import (
     ProviderQuotaStatus,
     Quota,
     RoundKind,
+    Spent,
     UserDirective,
     WorkshopError,
     WorkspaceTurnResult,
@@ -70,10 +73,11 @@ log = logging.getLogger(__name__)
 GRACE_SECONDS = 30  # in case a provider misses its own deadline
 MAX_TURNS = 80
 MAX_LIMITS = 12  # rate limits in a row on one piece of work
+SHORT_REST = 10 * 60_000  # milliseconds; a rival who is back this soon is waited for, a longer rest is not
 SHARED_LIMIT = 40_000  # characters of shared files in a prompt
 _LIMIT_WORDS = re.compile(r"rate.?limit|usage limit|limit reached|quota|too many requests|\b429\b", re.I)
 _AWAKE = (ProviderQuotaStatus.HEALTHY, ProviderQuotaStatus.BUSY)
-_NOBODY = "No other model was available to attack it."
+_NOBODY = "No other model was free to attack it."
 
 
 @dataclass
@@ -84,7 +88,6 @@ class _Problem:
     failures: list[ProofFailure] = field(default_factory=list)
     empty: bool = False  # there is no work to repair
     clash: bool = False  # has to start again from the joined parts
-    objection: str = ""  # the builder says the test is wrong
 
     @property
     def attacks(self) -> list[str]:
@@ -99,7 +102,8 @@ class _Job:
     name: str = ""  # of its worktree
     path: Path = Path()
     authors: set[AgentId] = field(default_factory=set)
-    referee: AgentId | None = None  # repaired the code as a third party, so must not judge it either
+    attacked: bool = False  # once is enough: the rival is asked for everything in one go
+    answered: bool = False  # what the rival found has had its one repair
     triaged: bool = False
 
     @property
@@ -112,7 +116,6 @@ class _Settled:
     """What a turn left behind, once everything it was not allowed to do is undone."""
 
     forbidden: list[str]
-    removed: list[str]  # attack tests a referee threw out
     work: list[str]  # the part's own files so far
     sha: str | None  # None if the turn changed nothing
 
@@ -354,7 +357,7 @@ class FoundryScheduler:
             self._show_plan()
         if build.phase == "gate" and not await self._pass_gate():
             self._end("completed" if request.entry_kind is PipelineEntryKind.SHIP else "aborted")
-            folder = (self.request.reports or default_runs_dir()) / self._run_id
+            folder = self._reports()
             payload = {"export_dir": str(folder) if folder.is_dir() else "", "duration_ms": self._stream.now_ms()}
             self._emit("run_completed", summary="Stopped before building.", payload=payload)
             return
@@ -469,10 +472,10 @@ class FoundryScheduler:
         for task in self.build.plan.tasks:
             if not task.owned_globs:
                 continue
-            reviewed = task.role != "contracts"
+            reviewed = task.attacked and task.role != "contracts"
             start = 2 * min(3, len(self.agents)) if task.is_duel and len(self.agents) > 1 else 1
             fewest += start + reviewed
-            most += start + reviewed + (task.max_bounces + 1) * (1 + reviewed)
+            most += start + reviewed + task.max_bounces + 1  # every repair, and somebody else's try
         return [fewest, most]
 
     def _report_unknown(self, duels: list[str]) -> None:
@@ -628,20 +631,23 @@ class FoundryScheduler:
             await self._open(job)
             problem = await self._write(job)
         while True:
-            problem = problem or await self._check(job) or await self._join(job)
+            problem = problem or await self._own_tests(job) or await self._rival(job) or await self._join(job)
             if problem is None:
                 return
             task.last_failure_summary = problem.text
             if job.triaged:
                 self._give_up(task, problem)
                 return
-            if problem.objection or task.bounce_count >= task.max_bounces:
+            slips = task.bounce_count - job.answered
+            if problem.attacks:
+                job.answered = True
+            elif slips >= task.max_bounces - 1:  # the last one is kept for what a rival finds
                 job.triaged = True
                 problem = await self._triage(job, problem)
-            else:
-                task.bounce_count += 1
-                self._status(task, NodeStatus.BOUNCED, task.assigned_builder, problem.text)
-                problem = await self._repair(job, problem)
+                continue
+            task.bounce_count += 1
+            self._status(task, NodeStatus.BOUNCED, task.assigned_builder, problem.text)
+            problem = await self._repair(job, problem)
 
     def _give_up(self, task: WorktreeTask, problem: _Problem) -> None:
         task.last_failure_summary = problem.text
@@ -688,6 +694,7 @@ class FoundryScheduler:
         task, plan = job.task, self.build.plan
         if problem.clash:
             await self._open(job, fresh=True)
+            job.attacked = job.answered = False  # it is written anew
         if problem.clash or problem.empty:
             return await self._write(job)
 
@@ -701,48 +708,38 @@ class FoundryScheduler:
             unchanged_on_purpose = bool(problem.attacks and turn.summary.strip()) or not problem.failures
             return turn.ok and (bool(settled.sha) or unchanged_on_purpose)
 
-        turn, settled = await self._turn(job, NodeStatus.BOUNCED, prompt, done=done, reason=problem.text)
+        _, settled = await self._turn(job, NodeStatus.BOUNCED, prompt, done=done, reason=problem.text)
         if settled.forbidden:
             _, failure = await self._checker.own_tests(job.path, plan.repo)
-            still = [self._name_the_test(job, failure)] if failure else []
-            return self._out_of_bounds(settled.forbidden, still)
-        if settled.sha or not problem.failures:
-            return None
-        if done(turn, settled):
-            return dataclasses.replace(problem, objection=turn.summary.strip())
-        return problem
+            return self._out_of_bounds(settled.forbidden, [failure] if failure else [])
+        return None  # the tests decide what is left of it
 
     async def _triage(self, job: _Job, problem: _Problem) -> _Problem | None:
-        """Somebody who neither built it nor broke it settles the matter, once."""
+        """Its builder cannot get its own tests to pass. Somebody else tries, once."""
         task, plan = job.task, self.build.plan
-        builder, attacker = task.assigned_builder, task.assigned_reviewer
-        avoid = {builder, *job.authors} | ({attacker} if problem.attacks else set())
-        if not self._awake(avoid):
+        builder = task.assigned_builder
+        avoid = {builder, *job.authors}
+        if not self._soon(avoid):
             avoid = {builder}
-        if not self._possible(avoid) or problem.empty or problem.clash:
+        if not self._soon(avoid) or problem.empty or problem.clash:
             return problem
         diff = await self._keeper.diff(job.name)
 
         async def prompt() -> str:
             return prompts.triage(
-                plan, task, self._rules(task), attempt=job.attempt, trouble=problem.text, failures=problem.failures,
-                tests=_read_texts(job.path, problem.attacks), diff=diff, objection=problem.objection,
-            )  # fmt: skip
+                plan, task, self._rules(task), attempt=job.attempt, trouble=problem.text, failures=problem.failures, diff=diff
+            )
 
-        reason = f"{AGENT_NAMES[builder]} says the test is wrong." if problem.objection else "It broke once too often."
         turn, settled = await self._turn(
-            job, NodeStatus.TRIAGE, prompt, reason=reason, avoid=avoid, may_remove=problem.attacks,
+            job, NodeStatus.TRIAGE, prompt, reason="It broke once too often.", avoid=avoid,
             done=lambda turn, s: turn.ok and bool(s.sha or not problem.failures),
         )  # fmt: skip
         if settled.forbidden:
             return self._out_of_bounds(settled.forbidden)
         if not settled.sha:
             return problem if problem.failures else None
-        if settled.removed:
-            summary = f"{AGENT_NAMES[turn.agent]} threw out a test that asks for something {task.title} was never meant to do."
-        else:
-            summary = f"{AGENT_NAMES[turn.agent]} repaired the code of {task.title}."
-        self._status(task, NodeStatus.TRIAGE, turn.agent, f"{summary} {_line(turn.summary)}".strip())
+        summary = f"{AGENT_NAMES[turn.agent]} repaired the code of {task.title}. {_line(turn.summary)}"
+        self._status(task, NodeStatus.TRIAGE, turn.agent, summary.strip())
         return None
 
     async def _turn(
@@ -754,7 +751,6 @@ class FoundryScheduler:
         done: Callable[[WorkspaceTurnResult, _Settled], bool],
         reason: str = "",
         avoid: Collection[AgentId] = (),
-        may_remove: Sequence[str] = (),
     ) -> tuple[WorkspaceTurnResult, _Settled]:
         """One turn that counts. Limits are waited out or handed on and never count; a turn that brought nothing
         gets one more try, with somebody else if anybody is awake."""
@@ -777,11 +773,9 @@ class FoundryScheduler:
             finally:
                 self._quota.give_back(agent)
             self._quota.note(turn)
-            settled = await self._settle(job, before, may_remove)
-            if settled.sha and not settled.removed:
+            settled = await self._settle(job, before)
+            if settled.sha:
                 job.authors.add(agent)
-                if status is NodeStatus.TRIAGE:
-                    job.referee = agent
             if turn.rate_limited or turn.auth_error:
                 limits += 1
                 if limits > MAX_LIMITS:
@@ -824,17 +818,13 @@ class FoundryScheduler:
         self._emit("agent_state", agent=agent, node_id=job.task.node_id, visual_state=state, summary="" if turn.ok else _said(turn))
         return turn
 
-    async def _settle(self, job: _Job, before: dict[str, bytes], may_remove: Sequence[str]) -> _Settled:
+    async def _settle(self, job: _Job, before: dict[str, bytes]) -> _Settled:
         """Undo what the turn was not allowed to do and commit the rest."""
         task, attack_glob = job.task, self.build.plan.repo.attack_glob
-        removed, forbidden = [], []
+        forbidden = []
         after = _attack_files(job.path, attack_glob)
         for name in sorted({*before, *after}):
-            if before.get(name) == after.get(name):
-                continue
-            if name not in after and name in may_remove:
-                removed.append(name)
-            else:
+            if before.get(name) != after.get(name):
                 forbidden.append(name)
                 _put_back(job.path / name, before.get(name))
         changed = await self._keeper.changed(job.name)
@@ -844,44 +834,86 @@ class FoundryScheduler:
         task.files_changed = await self._own_files(job)
         verb = "Repair" if task.bounce_count else "Build"
         sha = await _see_through(self._keeper.commit(job.name, f"{verb} {task.title}"))
-        return _Settled([*forbidden, *outside], removed, task.files_changed, sha)
+        return _Settled([*forbidden, *outside], task.files_changed, sha)
 
     # ------------------------------------------------------------ breaking it
 
-    async def _check(self, job: _Job) -> _Problem | None:
-        """Our own run of its tests, then a rival's best try."""
-        _, failure = await self._checker.own_tests(job.path, self.build.plan.repo)
+    async def _own_tests(self, job: _Job) -> _Problem | None:
+        """Our own run of everything in its folder, and of the program itself."""
+        repo = self.build.plan.repo
+        _, failure = await self._checker.own_tests(job.path, repo)
+        if failure and job.answered:
+            failure = await self._set_aside(job, failure)
         if failure:
-            return _broken_by("Tests fail", [self._name_the_test(job, failure)])
-        if job.task.role == "contracts":
+            return _broken_by("Tests fail", [failure])
+        if self.build.plan.start_check and (failure := await self._checker.starts(job.path, repo, self.build.plan.start_check)):
+            return _broken_by("The tests pass, but", [failure])
+        return None
+
+    async def _rival(self, job: _Job) -> _Problem | None:
+        """A rival's best try, once. Everything it proves goes back in one go."""
+        task, build = job.task, self.build
+        if job.attacked or not task.attacked or task.role == "contracts":
             return None
         verdict = await self._attack(job)
-        self.build.verdicts.append(verdict)
+        job.attacked = True
+        build.verdicts.append(verdict)
+        build.known += [KnownProblem(node_id=task.node_id, text=_line(text), minor=True) for text in verdict.minor]
+        self._save()
         if not verdict.proven_failures:  # words alone never stop a part
-            self._save()
             return None
         self._quota.credit(verdict.reviewer, kills=1)
-        self._save()
         return _broken_by("A rival broke it", verdict.proven_failures)
 
-    def _name_the_test(self, job: _Job, failure: ProofFailure) -> ProofFailure:
-        """A run of all tests does not say when it was a rival's earlier test that failed again."""
-        said = f"{failure.stdout_tail}\n{failure.stderr_tail}\n{failure.root_cause_summary}"
-        known = [f for v in self.build.verdicts if v.node_id == job.task.node_id for f in v.proven_failures]
-        known += [f for d in self.build.duels if d.node_id == job.task.node_id for f in d.open_failures]
-        names = [f.reproducer_file for f in known if f.reproducer_file and PurePosixPath(f.reproducer_file).name in said]
-        return failure.model_copy(update={"reproducer_file": failure.reproducer_file or next(iter(names), "")})
+    async def _set_aside(self, job: _Job, failure: ProofFailure) -> ProofFailure | None:
+        """What a rival found has had its repair. What is left of it is written down and no longer holds anybody up.
+        Returns what fails without the rival's tests."""
+        task = job.task
+        proven = [f for v in self.build.verdicts if v.node_id == task.node_id for f in v.proven_failures]
+        proven += [f for d in self.build.duels if d.node_id == task.node_id for f in d.open_failures]
+        files = {f.reproducer_file: f for f in proven if f.reproducer_file and (job.path / f.reproducer_file).is_file()}
+        if not files:
+            return failure
+        texts = {name: (job.path / name).read_bytes() for name in files}
+        for name in files:
+            _put_back(job.path / name, None)
+        _, left = await self._checker.own_tests(job.path, self.build.plan.repo)
+        if left:  # the repair broke something of its own, and that comes first
+            for name, text in texts.items():
+                _put_back(job.path / name, text)
+            return left
+        await _see_through(self._keeper.commit(job.name, f"Set aside what is still open in {task.title}"))
+        found = {name for f in files.values() for name in f.failed}
+        open_ = [name for name in failure.failed if not found or name in found] or [f.root_cause_summary for f in files.values()]
+        self.build.known += [KnownProblem(node_id=task.node_id, text=_line(text)) for text in open_]
+        self._keep_tests(texts)
+        self._save()
+        self._warn(f"{task.title} goes on with a known problem: {_line(open_[0])}")
+        return None
+
+    def _keep_tests(self, texts: Mapping[str, bytes]) -> None:
+        """The tests that still fail are worth having for whoever repairs it one day."""
+        folder = self._reports() / "known_problems"
+        try:
+            for name, text in texts.items():
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / PurePosixPath(name).name).write_bytes(text)
+        except OSError as error:
+            log.warning("could not keep the tests of a known problem: %s", error)
+
+    def _reports(self) -> Path:
+        return (self.request.reports or default_runs_dir()) / self._run_id
 
     async def _attack(self, job: _Job) -> GauntletVerdict:
         task, repo = job.task, self.build.plan.repo
-        never = {task.assigned_builder} | ({job.referee} if job.referee else set())
+        never = {task.assigned_builder}
         failed: set[AgentId] = set()
         limits = 0
         while limits <= MAX_LIMITS:
             avoid = never | failed
-            if self._possible(avoid | job.authors):
+            if self._soon(avoid | job.authors):
                 avoid |= job.authors
-            if not self._possible(avoid):
+            if not self._soon(avoid):  # an attack is never worth hours of waiting
                 break
             try:
                 reviewer = await self._borrow(sorted(self.agents, key=self._turns.__getitem__), avoid)
@@ -1048,7 +1080,7 @@ class FoundryScheduler:
             except WorkshopError as error:
                 log.warning("could not close the integration checkout: %s", error)
         result = report.debrief(build, suite=self._suite, commits=commits, stats=self._quota.states())
-        folder = (self.request.reports or default_runs_dir()) / self._run_id
+        folder = self._reports()
         try:
             result = report.write_reports(build, result, folder)
         except OSError as error:
@@ -1072,10 +1104,13 @@ class FoundryScheduler:
     def _awake(self, besides: Collection[AgentId] = ()) -> list[AgentId]:
         return [s.agent for s in self._quota.states() if s.status in _AWAKE and s.agent not in besides]
 
-    def _possible(self, besides: Collection[AgentId]) -> bool:
-        """Whether anybody else could ever come, now or after a rest."""
-        states = self._quota.states()
-        return any(s.status is not ProviderQuotaStatus.OFFLINE and s.agent not in besides for s in states)
+    def _soon(self, besides: Collection[AgentId]) -> bool:
+        """Whether anybody else is there, or back within minutes."""
+        soon = time.time() * 1000 + SHORT_REST
+        return any(
+            s.status in _AWAKE or s.status is ProviderQuotaStatus.COOLDOWN and 0 < s.cooldown_until_ms <= soon
+            for s in self._quota.states() if s.agent not in besides
+        )  # fmt: skip
 
     def _announce_rival(self, task: WorktreeTask) -> None:
         """The builder changed, so the announced attacker may have become the builder or its relative."""
@@ -1135,10 +1170,22 @@ class FoundryScheduler:
 
     def _emit(self, event_type: EventType, **fields: Any) -> None:
         """Never raises: a badly made event must not cost anybody their work."""
+        if event_type == "model_usage":
+            self._tally(fields["agent"], fields["payload"])
         try:
             self._stream.emit(event_type, **fields)
         except Exception:
             log.exception("could not send a %s event", event_type)
+
+    def _tally(self, agent: AgentId, used: Mapping[str, Any]) -> None:
+        """What this build has used up so far, model by model."""
+        spent = self.build.spent
+        row = next((s for s in spent if (s.agent, s.model) == (agent, used["model"])), None)
+        if not row:
+            spent.append(row := Spent(agent=agent, model=used["model"]))
+        row.turns += 1
+        for name in ("ms", "fresh", "cached", "written"):
+            setattr(row, name, getattr(row, name) + used[name])
 
     def _listen(self, told: set[str]) -> Emit:
         """`_emit` that remembers what was said, so that nothing is announced twice or not at all."""
@@ -1157,6 +1204,8 @@ class FoundryScheduler:
             if model and self.models.get(agent) != model:
                 self.models[agent] = model
                 self._emit("model_reported", agent=agent, summary=f"{AGENT_NAMES[agent]} runs {model}", payload={"model": model})
+        elif event.event_type == "model_usage":
+            self._emit("model_usage", payload=event.payload, **who)
         elif event.event_type == "agent_stream_chunk":
             self._emit("agent_stream_chunk", detail=event.detail, **who)
         elif event.event_type == "node_tool_activity":

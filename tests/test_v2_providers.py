@@ -188,6 +188,17 @@ async def test_codex_write_flags(tmp_path, tree, monkeypatch):
     assert [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"] == ["apps", "plugins"]
     assert {"--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--json"} <= set(argv)
     assert tree not in Path(value_after(argv, "-o")).parents
+    (roots,) = [s for s in settings if s.startswith("sandbox_workspace_write.writable_roots=")]
+    (temp,) = json.loads(roots.partition("=")[2])  # one folder of its own, and nothing else
+    assert Path(temp).parent == base.scratch_home() and f'TEMP="{temp}"' in value_after(argv[argv.index(roots):], "-c")
+    assert not Path(temp).exists()  # gone after the turn
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only the Windows sandbox stops it")
+async def test_codex_gets_a_test_command_that_works_in_its_sandbox(tmp_path, tree):
+    fake = Fake(GptProvider(model="gpt-x"), tmp_path, busy_turn(GptProvider, tree))
+    await work(fake, tree, prompt="- All tests: `node --test tests/**/*.test.js`")
+    assert "node --test --test-isolation=none tests/**/*.test.js" in fake.calls[0]["stdin"]
 
 
 async def test_gemini_write_flags(tmp_path, tree):
@@ -476,13 +487,14 @@ async def test_a_limit_rests_the_seat_until_the_cli_says_so(desk):
     assert quota.note(limited(CLAUDE, until)) is True
     quota.give_back(CLAUDE)
     state = status(quota, CLAUDE)
+    until += 60_000  # at the very minute it names, a CLI may still refuse
     assert (state.status, state.cooldown_until_ms) == (ProviderQuotaStatus.COOLDOWN, until)
     [(kind, event)] = log
     assert kind == "provider_cooldown" and event["agent"] is CLAUDE and event["summary"]
     assert event["payload"].keys() == {"status", "until_ms", "reason", "moved_to"}
     assert (event["payload"]["status"], event["payload"]["until_ms"]) == ("COOLDOWN", until)
     assert await quota.borrow([CLAUDE]) is not CLAUDE
-    clock.now += 3601
+    clock.now += 3661
     assert status(quota, CLAUDE).status is ProviderQuotaStatus.HEALTHY
     assert log[-1][1]["payload"]["status"] == "HEALTHY" and len(log) == 2
     assert await quota.borrow([CLAUDE]) is CLAUDE
@@ -503,9 +515,9 @@ async def test_backoff_grows_and_a_good_turn_resets_it(desk):
 
 async def test_a_reset_time_in_the_past_or_wrong_twice_is_not_believed(desk):
     quota, clock, _ = desk
-    quota.note(limited(GPT, round(clock.now * 1000) - 5000))
-    assert status(quota, GPT).cooldown_until_ms == round((clock.now + 300) * 1000)
-    clock.now += 301
+    quota.note(limited(GPT, round(clock.now * 1000) - 5000))  # only just past: its clock runs a little ahead
+    assert status(quota, GPT).cooldown_until_ms == round((clock.now + 120) * 1000)
+    clock.now += 121
     quota.states()
     quota.note(limited(GPT, round(clock.now * 1000) + 1000))  # "in a second", right after the last limit
     assert status(quota, GPT).cooldown_until_ms == round((clock.now + 900) * 1000)
@@ -534,7 +546,8 @@ async def test_waiting_ends_when_the_last_seat_goes_offline(desk):
         await waiting
 
 
-async def test_everybody_resting_is_waited_out_in_real_time():
+async def test_everybody_resting_is_waited_out_in_real_time(monkeypatch):
+    monkeypatch.setattr("crucible.providers.quota.MINUTE", 1)
     log = []
     quota = QuotaManager([CLAUDE, GPT], emit=lambda kind, **kw: log.append(kw["payload"]["status"]))
     soon = round(datetime.now().timestamp() * 1000) + 150

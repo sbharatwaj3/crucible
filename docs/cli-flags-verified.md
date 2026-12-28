@@ -113,6 +113,10 @@ codex exec - --json --skip-git-repo-check -C <worktree> --sandbox workspace-writ
 ```
 
 - **Without `windows.sandbox`, `--ignore-user-config` makes `workspace-write` silently read-only on Windows.**
+- **On Windows a program in this sandbox may start another one, but not read its output** (`spawn EPERM`; checked 2026-12-28
+  with `codex sandbox`). Plain `node --test` therefore fails for every file. `--test-isolation=none` keeps it in one process.
+- With `%TEMP%` closed, tests that use a temp folder fail too. Each turn gets a folder of its own under `~/.crucible/tmp`:
+  `-c sandbox_workspace_write.writable_roots=["<folder>"] -c shell_environment_policy.set={TEMP=..., TMP=..., TMPDIR=...}`.
 - `%TEMP%` counts as writable unless both `exclude_` keys are set, so a worktree under `%TEMP%` proves nothing.
 - Events: `item.started|completed` with `file_change` (`changes: [{path, kind}]`) and `command_execution`
   (`command` wrapped in a PowerShell call, `exit_code`, `aggregated_output`).

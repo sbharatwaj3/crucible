@@ -44,7 +44,7 @@ def test_a_plan_survives_the_database():
     again = ExecutionPlan.model_validate_json(plan().model_dump_json())
     assert again == plan()
     assert again.task("engine").depends_on == ["foundation"]
-    assert again.task("engine").max_bounces == 2
+    assert again.task("engine").max_bounces == 3
 
 
 def test_the_architects_answer_fits_all_three_clis():

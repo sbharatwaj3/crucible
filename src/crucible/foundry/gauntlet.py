@@ -34,9 +34,10 @@ from crucible.contracts import (
     WorkspaceTurnResult,
     WorktreeTask,
 )
-from crucible.prompts.attack import NOTHING_FOUND, UNPROVEN, attack_prompt
+from crucible.prompts.attack import MINOR, NOTHING_FOUND, UNPROVEN, attack_prompt
 
 from .checks import TIMED_OUT, Ran, count_tests, run_command
+from .look import PICTURE, look
 from .worktree_mgr import WorktreeManager
 
 ATTACK_TURNS = 40
@@ -54,6 +55,8 @@ _NODE_FAILURE = re.compile(r"^\s*(?:✖|not ok \d+ -) (.+?)(?: \([\d.]+ms\))?\s*
 _NODE_TYPO = re.compile(r"ReferenceError: .+ is not defined\s+at .*?([^/\\]+?):\d+:\d+\)?")
 _PYTEST_PLACE = re.compile(r"^(\S.*?):\d+: ", re.M)
 _WORRY = re.compile(rf"^\W*{UNPROVEN}\W*(.+)$", re.M | re.I)
+_SMALL = re.compile(rf"^\W*{MINOR}\W*(.+)$", re.M | re.I)
+_ERROR = re.compile(r"^[E\s]*(?:Uncaught )?(\w*(?:Error|Exception)\b(?: \[\w+\])?: \S.*)$", re.M)
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,18 @@ class GauntletEngine:
             return shot.passed, None  # 5: pytest found no tests
         return shot.passed, self._proof("", profile.test_command, shot, path)
 
+    async def starts(self, path: Path, profile: RepoProfile, command: str) -> ProofFailure | None:
+        path = Path(path)
+        before = await self._keeper.snapshot(path)
+        try:
+            seen = await look(path, profile, command, path / PICTURE)
+        finally:
+            await self._keeper.put_back(path, before)  # what a start leaves behind is nobody's work
+        if not seen.problem:
+            return None
+        return ProofFailure(reproducer_file="", test_command=command.split(), exit_code=1, stdout_tail=seen.output, stderr_tail="",
+                            root_cause_summary=_clip(seen.problem.replace(str(path), ".").replace(path.as_posix(), "."), 200))
+
     async def attack(
         self,
         task: WorktreeTask,
@@ -191,10 +206,11 @@ class GauntletEngine:
         tests += passed + (failure.tests_failed if failure else 0)
 
         worries = [w.strip() for w in _WORRY.findall(turn.summary)]
-        if not worries and not proven and turn.summary.strip() and NOTHING_FOUND.lower() not in turn.summary.lower():
+        minor = [w.strip() for w in _SMALL.findall(turn.summary)]
+        if not worries and not minor and not proven and turn.summary.strip() and NOTHING_FOUND.lower() not in turn.summary.lower():
             worries = [_clip(turn.summary.strip(), 300)]
         verdict = verdict.model_copy(update={
-            "passed": not proven, "proven_failures": proven, "ignored_unproven_notes": [*notes, *worries],
+            "passed": not proven, "proven_failures": proven, "ignored_unproven_notes": [*notes, *worries], "minor": minor,
             "tests_run": tests, "attack_files": _attack_files(path, profile, task.node_id),
         })
         failed = sum(p.tests_failed for p in proven)
@@ -364,6 +380,8 @@ class GauntletEngine:
             # A test is named after what it found. A bare comparison adds values and paths, but no sense.
             bare = re.match(r"(?:AssertionError: )?assert\b|AssertionError$", said)
             cause = _in_words(first.test) if bare or not said else f"{_in_words(first.test)}: {said}"
+            if said.strip("'\"") == "test failed" and (error := _ERROR.search(shot.ran.output)):  # node: a file that cannot be loaded
+                cause = f"{PurePosixPath(first.test.replace(chr(92), '/')).name} cannot be loaded: {error[1]}"
         else:
             errors = re.findall(r"^E? *(\w*(?:Error|Exception)\b.*)$", shot.ran.output, re.M)
             lines = shot.ran.output.strip().splitlines()
@@ -373,6 +391,7 @@ class GauntletEngine:
             stdout_tail=local(shot.ran.stdout)[-STDOUT_TAIL:], stderr_tail=local(shot.ran.stderr)[-STDOUT_TAIL:],
             root_cause_summary=_clip(local(cause).strip(), 200),
             tests_failed=len(shot.failures) or count_tests(shot.ran.output)[1],
+            failed=[_in_words(f.test) for f in shot.failures if f.test],
         )
 
     # --- duels -------------------------------------------------------------------------------
@@ -655,7 +674,7 @@ def _first_title(file: Path) -> str:
 def _in_words(test: str) -> str:
     """test_a_refund_of_zero_is_refused[usd] -> a refund of zero is refused [usd]"""
     name, bracket, case = test.partition("[")
-    if " " not in name:
+    if not re.search(r"[ ./\\]", name):
         name = name.removeprefix("test").replace("_", " ").strip() or name
     return f"{name} {bracket}{case}".strip() or "a test"
 

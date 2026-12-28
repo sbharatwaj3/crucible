@@ -39,6 +39,8 @@ def debrief(
         merged_nodes=[t.node_id for t in plan.tasks if t.status is NodeStatus.MERGED and t.commit_sha],
         escalated_nodes=by_status[NodeStatus.ESCALATED],
         blocked_nodes=by_status[NodeStatus.FAILED] + by_status[NodeStatus.PENDING],
+        known_problems=sorted(build.known, key=lambda k: k.minor),
+        spent=build.spent,
         unreviewed_nodes=[n for n in by_status[NodeStatus.MERGED] if n in last and not last[n].reviewed],
         gauntlet_verdicts=build.verdicts,
         duel_outcomes=build.duels,
@@ -95,6 +97,7 @@ def _debrief_text(build: Build, result: BuildDebrief) -> str:
         *_open_points(build, result),
         *_caught(build),
         *_duels(result),
+        *_usage(result),
         *_rules(result),
         f"## Commits\n\n{_bullets([f'`{c}`' for c in result.commits])}" if result.commits else "",
         f"Run id: {result.run_id}",
@@ -153,7 +156,23 @@ def _open_points(build: Build, result: BuildDebrief) -> list[str]:
         points.append(f"**{_line(build.plan.task(node_id).title)}** was joined without an attack, because no other model was available.")
     if result.escalated_nodes or result.blocked_nodes:
         points.append(f"To try these again: `warroom resume {result.run_id}`")
-    return [f"## Still open\n\n{_bullets(points)}"] if points else []
+    known = [f"**{_line(build.plan.task(k.node_id).title)}**: {_line(k.text)}{' (nobody would notice)' if k.minor else ''}" for k in result.known_problems]
+    return [
+        *([f"## Still open\n\n{_bullets(points)}"] if points else []),
+        *([f"## Known problems\n\nFound and left in, because none of them keeps it from working. The tests that show them are in `known_problems`.\n\n{_bullets(known)}"] if known else []),
+    ]
+
+
+def _usage(result: BuildDebrief) -> list[str]:
+    """What it cost, in the only units all three CLIs report."""
+    if not result.spent:
+        return []
+    rows = ["| Model | Turns | Minutes | Tokens read | Read again | Tokens written |", "| --- | --- | --- | --- | --- | --- |"]
+    rows += [
+        f"| {AGENT_NAMES[s.agent]} {_cell(s.model)} | {s.turns} | {s.ms / 60_000:.0f} | {s.fresh:,} | {s.cached:,} | {s.written:,} |"
+        for s in sorted(result.spent, key=lambda s: -s.ms)
+    ]
+    return ["## What it used\n\n" + "\n".join(rows) + "\n\nA turn that was cut off counts with its time only."]
 
 
 def _caught(build: Build) -> list[str]:

@@ -28,6 +28,8 @@ class AgyTurn(Turn):
     def feed(self, obj: dict) -> None:
         if obj.get("event") == "result":
             result, self.ended = obj.get("result", {}), True
+            used = result.get("usage") or {}
+            self.usage = used.get("input_tokens", 0), used.get("cache_read_tokens", 0), used.get("output_tokens", 0)
             if result.get("status") != "SUCCESS":
                 self.error = str(result.get("error") or result.get("response") or result.get("status"))
             else:

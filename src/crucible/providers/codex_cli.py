@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from crucible.contracts import AgentId, AgentVisualState
+from crucible.contracts import AgentId, AgentVisualState, WorkspaceTurnResult
 
-from .base import CliProvider, ProcessResult, Turn
+from .base import CliProvider, ProcessResult, Turn, scratch_home
+
+# In its sandbox on Windows a program may start another one but not read what that prints (EPERM). `node --test` does
+# exactly that for every file unless it is told to stay in one process.
+_BLOCKED = """
+
+On this computer a program you run cannot read the output of another program that it starts: that ends in EPERM. The test command above allows for it. If anything else, such as a build, fails with EPERM, it is this limit and no fault of the project; leave it and say so at the end."""
 
 
 class CodexTurn(Turn):
@@ -40,6 +48,9 @@ class CodexTurn(Turn):
                 self.tool("run", item["command"], item.get("exit_code") == 0)
             case "turn.completed", _:
                 self.ended = True
+                used = obj.get("usage") or {}
+                again = used.get("cached_input_tokens", 0)  # counted as input too
+                self.usage = used.get("input_tokens", 0) - again, again, used.get("output_tokens", 0)
             case "turn.failed", _:
                 self.error = str((obj.get("error") or {}).get("message") or self.last_error or "the turn failed")
             case "error", _:
@@ -63,6 +74,18 @@ class GptProvider(CliProvider):
     login = "codex login"
     model_env = "CRUCIBLE_GPT_MODEL"
     turn_class = CodexTurn
+    scratch: Path | None = None  # its temp folder during a turn with write access; the system's own is closed to it
+
+    async def invoke_workspace(self, *, prompt: str, **how: Any) -> WorkspaceTurnResult:
+        if os.name == "nt":
+            prompt = prompt.replace("node --test ", "node --test --test-isolation=none ") + _BLOCKED
+        self.scratch = scratch_home() / f"gpt-{uuid.uuid4().hex[:12]}"
+        self.scratch.mkdir(parents=True)
+        try:
+            return await super().invoke_workspace(prompt=prompt, **how)
+        finally:
+            shutil.rmtree(self.scratch, ignore_errors=True)
+            self.scratch = None
 
     def build_command(self, files: Path, schema: dict, *, web_research: bool, effort: str) -> list[str]:
         schema_file = files / "schema.json"
@@ -90,7 +113,15 @@ class GptProvider(CliProvider):
             *sandbox,
             "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+            *self._own_temp(),
             "-c", f'model_reasoning_effort="{level}"',
             *(["-m", self.model] if self.model else []),
             "-o", str(files / "answer.json"),
         ]
+
+    def _own_temp(self) -> list[str]:
+        if not self.scratch:
+            return []
+        place = json.dumps(self.scratch.as_posix())
+        names = ", ".join(f"{name}={place}" for name in ("TEMP", "TMP", "TMPDIR"))
+        return ["-c", f"sandbox_workspace_write.writable_roots=[{place}]", "-c", f"shell_environment_policy.set={{{names}}}"]

@@ -48,6 +48,9 @@ class ClaudeTurn(Turn):
                         self.tool(*call, not block.get("is_error"))
             case "result":
                 self.ended = True
+                used = obj.get("usage") or {}
+                self.usage = (used.get("input_tokens", 0) + used.get("cache_creation_input_tokens", 0),
+                              used.get("cache_read_input_tokens", 0), used.get("output_tokens", 0))
                 # A failed run still says subtype "success"; only is_error tells the truth.
                 if obj.get("is_error"):
                     errors = "; ".join(map(str, obj.get("errors") or []))

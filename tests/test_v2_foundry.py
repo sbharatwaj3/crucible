@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 import subprocess
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -457,7 +458,7 @@ def test_every_builder_prompt_has_all_a_builder_needs():
         "build": prompts.build(plan, task, rules, shared=shared),
         "integrate": prompts.integrate(plan, plan.task(ASSEMBLY), rules, shared=shared, how_to_run="run me"),
         "fix": prompts.fix(plan, task, rules, attempt=2, trouble="t", failures=[failing()], tests={}, shared=shared),
-        "triage": prompts.triage(plan, task, rules, attempt=3, trouble="t", failures=[failing()], tests={}, diff="+x"),
+        "triage": prompts.triage(plan, task, rules, attempt=3, trouble="t", failures=[failing()], diff="+x"),
     }  # fmt: skip
     for kind, text in texts.items():
         assert text.startswith(f"### WORK {kind} "), kind
@@ -1040,12 +1041,12 @@ async def test_a_proven_attack_goes_back_to_the_builder(shop):
     s.checker.attacks["engine"] = ["needs GUARD"]
     s.work = lambda t: lay_part(t.cwd, t.globs, "GUARD") or ok(t) if t.kind == "fix" else None
     result = await s.run()
-    assert s.path_of("engine") == ["BUILDING", "GAUNTLET", "BOUNCED", "GAUNTLET", "MERGED"]
-    assert s.turns_on("engine") == [("build", GPT, 1), ("fix", GPT, 2)]
+    assert s.path_of("engine") == ["BUILDING", "GAUNTLET", "BOUNCED", "MERGED"]  # attacked once, not again
+    assert s.turns_on("engine") == [("build", GPT, 1), ("fix", GPT, 2)] and result.known_problems == []
     fix = next(t for t in s.turns if t.kind == "fix")
     assert not re.search(r"\b(claude|gemini|gpt)\b", fix.prompt, re.I)
     assert "# needs GUARD" in fix.prompt and "GUARD is missing" in fix.prompt and "tests/test_gauntlet_engine.py" in fix.prompt
-    assert [a[3] for a in s.checker.asked if a[0] == "engine"] == [1, 2]
+    assert [a[3] for a in s.checker.asked if a[0] == "engine"] == [1]
     assert (s.tmp / "out/tests/test_gauntlet_engine.py").exists()  # it stays as a regression test
     killer = s.checker.asked[0][2]
     assert next(p for p in result.provider_stats if p.agent == killer).gauntlet_kills_proven == 1
@@ -1096,95 +1097,80 @@ async def test_a_builder_cannot_soften_the_rivals_test(shop):
     s.checker.attacks["engine"] = ["needs GUARD"]
 
     def work(turn):
-        if turn.kind == "fix" and turn.attempt == 2:
+        if turn.kind == "fix":
             (turn.cwd / "tests/test_gauntlet_engine.py").write_text("pass")
             return ok(turn)
-        if turn.kind == "fix":
-            assert (turn.cwd / "tests/test_gauntlet_engine.py").read_text() == "# needs GUARD"
-            lay_part(turn.cwd, turn.globs, "GUARD")
-            return ok(turn)
 
     s.work = work
-    await s.run()
+    result = await s.run()
     assert s.of("scope_violation")[0].payload["files"] == ["tests/test_gauntlet_engine.py"]
-    assert s.path_of("engine")[-1] == "MERGED"
-    assert "GUARD is missing" in [t for t in s.turns if t.kind == "fix"][1].prompt  # still what has to be repaired
+    assert [k.text for k in result.known_problems] == ["GUARD is missing"]  # so it is still told
 
 
-async def test_a_rivals_test_is_recognised_when_it_fails_again(shop):
-    s = shop(SEATS, ONE)
-    s.checker.attacks["engine"] = ["needs NONSENSE"]
-
-    def work(turn):
-        if turn.kind == "fix" and turn.attempt == 2:
-            lay_part(turn.cwd, turn.globs, "a try")
-            return ok(turn)
-        if turn.kind == "fix":
-            assert "# needs NONSENSE" in turn.prompt
-            return ok(turn, "Nobody asked for that.")
-        if turn.kind == "triage":
-            (turn.cwd / "tests/test_gauntlet_engine.py").unlink()
-            return ok(turn, "The test was wrong.")
-
-    s.work = work
-    await s.run()
-    assert [k for k, _, _ in s.turns_on("engine")] == ["build", "fix", "fix", "triage"]
-    assert s.path_of("engine")[-1] == "MERGED"
+async def test_what_a_rival_found_is_repaired_once_and_then_written_down(shop):
+    s = shop(SEATS, draft(part("a"), part("b", depends_on=["a"])))
+    s.checker.attacks["a"] = ["needs GUARD"]
+    s.work = lambda t: lay_part(t.cwd, t.globs, f"{t.kind} {t.attempt}") or ok(t) if t.node == "a" else None
+    result = await s.run()
+    assert [k for k, _, _ in s.turns_on("a")] == ["build", "fix"]
+    assert result.escalated_nodes == result.blocked_nodes == [] and ASSEMBLY in result.merged_nodes and result.all_tests_passed
+    (known,) = result.known_problems
+    assert (known.node_id, known.text, known.minor) == ("a", "GUARD is missing", False)
+    attack = "tests/test_gauntlet_a.py"
+    assert not (s.tmp / "out" / attack).exists()  # or every later run of the tests would fail
+    folder = default_runs_dir() / result.run_id
+    assert (folder / "known_problems/test_gauntlet_a.py").read_text() == "# needs GUARD"
+    assert "GUARD is missing" in (folder / "BUILD_DEBRIEF.md").read_text(encoding="utf-8")
 
 
-async def test_after_two_repairs_a_third_model_settles_it(shop):
+async def test_a_repair_that_breaks_its_own_tests_does_not_hide_behind_the_rivals(shop):
     s = shop(SEATS, ONE)
     s.checker.attacks["engine"] = ["needs GUARD"]
+    s.work = lambda t: lay_part(t.cwd, t.globs, "BUG" if t.attempt == 2 else "GUARD") or ok(t) if t.kind == "fix" else None
+    result = await s.run()
+    assert [k for k, _, _ in s.turns_on("engine")] == ["build", "fix", "fix"]
+    assert result.known_problems == [] and (s.tmp / "out/tests/test_gauntlet_engine.py").exists()
+
+
+async def test_bugs_nobody_would_notice_hold_nothing_up(shop):
+    s = shop(SEATS, ONE)
+    attack = s.checker.attack
+
+    async def picky(task, *args, **kw):
+        verdict, turn = await attack(task, *args, **kw)
+        return verdict.model_copy(update={"minor": ["off by 1e-9 pixels"] if task.node_id == "engine" else []}), turn
+
+    s.checker.attack = picky
+    result = await s.run()
+    assert "BOUNCED" not in s.path_of("engine")
+    assert [(k.text, k.minor) for k in result.known_problems] == [("off by 1e-9 pixels", True)]
+
+
+async def test_after_two_repairs_of_its_own_tests_somebody_else_tries(shop):
+    s = shop(SEATS, ONE)
 
     def work(turn):
-        if turn.kind in ("fix", "triage"):
-            lay_part(turn.cwd, turn.globs, "GUARD" if turn.kind == "triage" else f"no {turn.attempt}")
-            return ok(turn, "The code was wrong: no guard.")
+        if turn.node == "engine":
+            lay_part(turn.cwd, turn.globs, "fine" if turn.kind == "triage" else f"BUG {turn.attempt}")
+            return ok(turn, "A sum was wrong.")
 
     s.work = work
     result = await s.run()
     assert [k for k, _, _ in s.turns_on("engine")] == ["build", "fix", "fix", "triage"]
-    builder, attacker = s.checker.asked[0][1:3]
-    referee = s.turns_on("engine")[-1][1]
-    assert len({builder, attacker, referee}) == 3
-    assert s.checker.asked[1][2] == attacker  # neither the builder nor the referee may judge it
-    assert "TRIAGE" in s.path_of("engine") and s.path_of("engine")[-1] == "MERGED"
+    assert s.turns_on("engine")[-1][1] != s.turns_on("engine")[0][1]
     assert max(e.payload["bounce"] for e in s.of("node_status", "engine")) == 2
-    assert result.all_tests_passed
-
-
-async def test_an_objection_goes_straight_to_the_referee_who_may_throw_the_test_out(shop):
-    s = shop(SEATS, ONE)
-    s.checker.attacks["engine"] = ["needs NONSENSE"]
-    attack = "tests/test_gauntlet_engine.py"
-
-    def work(turn):
-        if turn.kind == "fix":
-            return ok(turn, "The description says there is no NONSENSE.")
-        if turn.kind == "triage":
-            assert "says there is no NONSENSE" in turn.prompt
-            (turn.cwd / attack).unlink()
-            return ok(turn, "The test was wrong: nobody asked for it.")
-
-    s.work = work
-    await s.run()
-    assert [k for k, _, _ in s.turns_on("engine")] == ["build", "fix", "triage"]
-    assert s.path_of("engine")[-1] == "MERGED" and not (s.tmp / "out" / attack).exists()
-    assert "threw out a test" in s.reasons("engine")
-    assert s.of("scope_violation") == []
+    assert s.path_of("engine")[-3:] == ["TRIAGE", "GAUNTLET", "MERGED"] and result.all_tests_passed
 
 
 async def test_what_cannot_be_repaired_is_given_up_and_stops_nobody_else(shop):
     s = shop(SEATS, draft(part("a"), part("b"), part("c", depends_on=["a"])))
-    s.checker.attacks["a"] = ["needs GUARD"]
-    s.work = lambda t: lay_part(t.cwd, t.globs, f"{t.kind} {t.attempt}") or ok(t) if t.node == "a" else None
+    s.work = lambda t: lay_part(t.cwd, t.globs, f"BUG {t.kind} {t.attempt}") or ok(t) if t.node == "a" else None
     result = await s.run()
     assert result.escalated_nodes == ["a"] and result.blocked_nodes == ["c", ASSEMBLY]
     assert result.merged_nodes == [FOUNDATION, "b"] and result.all_tests_passed
     assert s.path_of("a")[-1] == "ESCALATED" and s.path_of("c") == ["FAILED"]
     gone = s.of("node_escalated")[0].payload
-    assert gone["reproducer"] == "tests/test_gauntlet_a.py" and Path(gone["worktree"]).is_dir()
-    assert "GUARD is missing" in gone["reason"]
+    assert Path(gone["worktree"]).is_dir() and "a sum is wrong" in gone["reason"]
     assert [t for t in s.turns_on("a") if t[0] == "triage"] and "a" not in s.keeper.closed
 
 
@@ -1199,7 +1185,7 @@ async def test_parts_that_only_clash_together(shop):
     s.work = work
     result = await s.run()
     second = s.of("node_merged")[2].node_id
-    assert s.path_of(second) == ["BUILDING", "GAUNTLET", "BOUNCED", "GAUNTLET", "MERGED"]
+    assert s.path_of(second) == ["BUILDING", "GAUNTLET", "BOUNCED", "MERGED"]
     assert "not together" in s.reasons(second)
     assert result.all_tests_passed and len(result.commits) == 4
 
@@ -1279,6 +1265,45 @@ async def test_a_resting_reviewer_is_replaced(shop):
     reviewers = [a[2] for a in s.checker.asked if a[0] == "engine"]
     assert GPT not in reviewers and len(set(reviewers)) == 2 and reviewers[2] == reviewers[0]
     assert result.unreviewed_nodes == []
+
+
+async def test_an_attack_is_never_worth_hours_of_waiting(shop):
+    """What stopped the first big build for three hours: everybody who might attack was resting or had worked on it."""
+    s = shop(SEATS, ONE)
+    until = round(time.time() * 1000)
+
+    def rest(event):
+        if event.event_type == "node_merged" and event.node_id == FOUNDATION:
+            for agent, minutes in ((CLAUDE, 200), (GEMINI, 200)):
+                state = s.quota.table[agent]
+                state.status, state.cooldown_until_ms = ProviderQuotaStatus.COOLDOWN, until + minutes * 60_000
+
+    s.on_event = rest
+    result = await s.run()
+    assert s.checker.asked == [] and result.all_tests_passed and "engine" in result.unreviewed_nodes
+
+
+async def test_a_rival_who_worked_on_it_attacks_when_nobody_else_is_there(shop):
+    s = shop([CLAUDE, GPT], ONE)
+    s.work = lambda t: ok(t) if t.node == "engine" and len(s.turns_on("engine")) == 1 else None
+    result = await s.run()
+    assert result.unreviewed_nodes == [] and all(a[2] != a[1] for a in s.checker.asked)
+
+
+async def test_what_the_models_used_is_added_up(shop):
+    s = shop(SEATS, ONE)
+
+    async def work(turn):
+        await s.scheduler._relay(turn.agent, turn.node, ArenaEvent(timestamp_ms=0, event_type="model_usage", agent=turn.agent, payload={
+            "model": "M", "ms": 60_000, "fresh": 1000, "cached": 50, "written": 10}))  # fmt: skip
+        lay_part(turn.cwd, turn.globs, "x")
+        return ok(turn)
+
+    s.work = work
+    result = await s.run()
+    assert sum(u.turns for u in result.spent) == 3 and sum(u.fresh for u in result.spent) == 3000
+    assert "| 1,000 |" in (default_runs_dir() / result.run_id / "BUILD_DEBRIEF.md").read_text(encoding="utf-8")
+    assert len(s.of("model_usage")) == 3
 
 
 async def test_when_everybody_rests_the_build_waits(shop):
@@ -1519,14 +1544,13 @@ async def test_resume_does_not_believe_what_git_does_not_have(shop):
 
 async def test_resume_tries_given_up_parts_again(shop):
     s = shop(SEATS, ONE)
-    s.checker.attacks["engine"] = ["needs GUARD"]
-    s.work = lambda t: lay_part(t.cwd, t.globs, t.kind + str(t.attempt)) or ok(t) if t.node == "engine" else None
+    s.work = lambda t: lay_part(t.cwd, t.globs, f"BUG {t.kind} {t.attempt}") or ok(t) if t.node == "engine" else None
     assert (await s.run()).escalated_nodes == ["engine"]
     s.work = lambda t: lay_part(t.cwd, t.globs, "GUARD") or ok(t) if t.node == "engine" else None
     result = await s.run(s.resumed())
     assert result.all_tests_passed and result.escalated_nodes == []
     prompt = [t for t in s.turns if t.node == "engine"][-1].prompt
-    assert "Somebody started this" in prompt and "GUARD is missing" in prompt
+    assert "Somebody started this" in prompt and "a sum is wrong" in prompt
     with pytest.raises(LookupError, match="finished"):
         s.resumed()
 

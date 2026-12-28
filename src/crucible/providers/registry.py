@@ -27,7 +27,7 @@ from crucible.contracts import (
 )
 
 from .agy_cli import GeminiProvider
-from .base import child_env, resolve_command
+from .base import child_env, resolve_command, scratch_home
 from .catalog import model_label, models
 from .claude_cli import ClaudeProvider
 from .codex_cli import GptProvider
@@ -136,15 +136,12 @@ async def run_write_check(providers: dict[AgentId, AgentProvider]) -> list[Provi
 async def _write_check(agent: AgentId, provider: AgentProvider) -> ProviderHealth:
     if not shutil.which("git"):
         return ProviderHealth(agent=agent, ok=False, error="`git` was not found", fix="install git from https://git-scm.com")
-    # Not in %TEMP%: Codex may write there anyway, so a success would prove nothing.
-    database = os.environ.get("CRUCIBLE_DB")
-    home = (Path(database).parent if database else Path.home() / ".crucible") / "tmp"
+    home = scratch_home()
     home.mkdir(parents=True, exist_ok=True)
 
     async def ignore(_event: ArenaEvent) -> None:
         pass
 
-    # Not made by `tempfile`: on Windows its folders are private to the user, and Codex's sandbox is then shut out.
     cwd = home / f"write-check-{uuid.uuid4().hex[:12]}"
     cwd.mkdir()
     try:

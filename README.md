@@ -5,7 +5,7 @@
 ### Claude, Gemini and GPT fight over your idea. The one that survives gets built.
 
 Three rival AIs, one melting pot, in your terminal. Ask a question, watch them attack each other's answers<br>
-until one is left, then let them build it, with every part tested by a model that wants it to fail.
+until one is left, then let them build it, and have the result tested by a model that wants it to fail.
 
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![No API keys](https://img.shields.io/badge/API_keys-none_needed-10B981)

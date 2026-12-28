@@ -104,7 +104,9 @@ class ClaudeProvider(CliProvider):
         self, files: Path, *, cwd: str, commands: Sequence[list[str]], max_turns: int, effort: str
     ) -> list[str]:
         # Its Bash eats backslashes, so the rule has to be what the prompt says too: forward slashes.
-        runs = [shlex.join(part.replace("\\", "/") for part in command) for command in commands]
+        # The rule is compared as text: a pattern such as tests/**/*.js is allowed quoted and bare.
+        spoken = [[part.replace("\\", "/") for part in command] for command in commands]
+        runs = dict.fromkeys(join(command) for command in spoken for join in (shlex.join, " ".join))
         return [
             "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
             "--permission-mode", "acceptEdits", "--tools", "Read,Edit,Write,Glob,Grep,Bash",

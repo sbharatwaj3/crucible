@@ -166,6 +166,14 @@ async def test_claude_write_flags(tmp_path, tree):
     assert not {"--json-schema", "--bare", "--dangerously-skip-permissions"} & set(argv)
 
 
+def test_claude_may_run_a_command_as_the_prompt_spells_it(tmp_path):
+    """The prompt shows the pattern bare, and Claude types it with or without quotes."""
+    argv = ClaudeProvider(model="sonnet").build_workspace_command(
+        tmp_path, cwd=str(tmp_path), commands=[["node", "--test", "tests/**/*.test.js"]], max_turns=30, effort="high")
+    at = argv.index("--allowedTools")
+    assert argv[at + 1:at + 3] == ["Bash(node --test 'tests/**/*.test.js':*)", "Bash(node --test tests/**/*.test.js:*)"]
+
+
 async def test_codex_write_flags(tmp_path, tree, monkeypatch):
     fake = Fake(GptProvider(model="gpt-x"), tmp_path, busy_turn(GptProvider, tree))
     await work(fake, tree, effort="max")

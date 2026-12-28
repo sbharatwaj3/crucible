@@ -77,7 +77,7 @@ def unwrap_shim(path: Path) -> list[str] | None:
     if path.suffix.lower() not in (".cmd", ".bat"):
         return [str(path)]
     text = path.read_text(encoding="utf-8", errors="replace")
-    for rel in reversed(re.findall(r'"%(?:~dp0|dp0%)\\?([^"%]+)"', text)):
+    for rel in reversed(re.findall(r'"(?:\w+=)?%(?:~dp0|dp0%)\\?([^"%\n]+)"', text)):  # npm.cmd has "NAME=%~dp0..."
         target = path.parent.joinpath(*rel.split("\\"))
         if target.name.lower() == "node.exe" or not target.is_file():
             continue

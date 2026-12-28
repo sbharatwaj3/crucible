@@ -128,7 +128,7 @@ def test_unwrap_shim_to_exe(tmp_path):
     exe.parent.mkdir(parents=True)
     exe.write_text("")
     shim = tmp_path / "claude.cmd"
-    shim.write_text('@ECHO off\nSETLOCAL\n"%dp0%\\node_modules\\@a\\cc\\bin\\claude.exe"   %*\n')
+    shim.write_text('@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n"%dp0%\\node_modules\\@a\\cc\\bin\\claude.exe"   %*\n')
     assert base.unwrap_shim(shim) == [str(exe)]
 
 
@@ -144,6 +144,25 @@ def test_unwrap_shim_to_node_script(tmp_path):
         'endLocal & "%_prog%"  "%dp0%\\node_modules\\@a\\cc\\cli.js" %*\n'
     )
     assert base.unwrap_shim(shim) == [str(node), str(js)]
+
+
+def test_unwrap_shim_to_npm_itself(tmp_path):
+    """npm's own npm.cmd names its files in SET lines, unlike the shims npm writes for packages."""
+    folder = tmp_path / "node_modules" / "npm" / "bin"
+    folder.mkdir(parents=True)
+    for name in ("npm-prefix.js", "npm-cli.js"):
+        (folder / name).write_text("")
+    node = tmp_path / "node.exe"
+    node.write_text("")
+    shim = tmp_path / "npm.cmd"
+    shim.write_text(
+        'SET "NODE_EXE=%~dp0\\node.exe"\nIF NOT EXIST "%NODE_EXE%" (\n  SET "NODE_EXE=node"\n)\n'
+        'SET "NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js"\n'
+        'SET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"\n'
+        '  SET "NPM_PREFIX_NPM_CLI_JS=%%F\\node_modules\\npm\\bin\\npm-cli.js"\n'
+        '"%NODE_EXE%" "%NPM_CLI_JS%" %*\n'
+    )
+    assert base.unwrap_shim(shim) == [str(node), str(folder / "npm-cli.js")]
 
 
 def test_unwrap_shim_leaves_real_binaries_and_rejects_unknown_shims(tmp_path):

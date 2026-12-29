@@ -1,16 +1,18 @@
 """Colosseum, second act: the siege. Every part is a tower, laid brick by brick by blocks that fall from the sky. Its rival
-stands behind a catapult. A real failure takes the top off; a tower that has joined flies its builder's flag."""
+stands behind a trebuchet. A real failure takes the top off; a tower that has joined flies its builder's flag."""
 
 from __future__ import annotations
 
-from math import exp, sin
+from math import cos, exp, radians, sin
 
 from crucible.contracts import ASSEMBLY, FOUNDATION, ArenaMode, NodeStatus
 
 from .arena_canvas import BOLD, Canvas, mix
 from .build_state import Part
 from .factory_canvas import (
+    BEAT,
     CRIMSON,
+    FLIGHT,
     Floor,
     ago,
     builder_ink,
@@ -27,7 +29,7 @@ from .factory_canvas import (
 from .lettering import SMALL, banner_width, draw_banner
 from .state import ease
 from .text import fit, wrap
-from .theme import GLYPHS, NAMES, THEMES
+from .theme import NAMES, THEMES
 from .widgets import centre, right
 
 T = THEMES[ArenaMode.COLOSSEUM]
@@ -35,6 +37,9 @@ S = NodeStatus
 BW, BH = 4, 2  # a brick, in pixels
 PINK = 0xFF2E88
 GROUND = 0x2C1760
+TIMBER, TIMBER_DARK, BONE = 0xE9CC9C, 0x8F6A45, 0xF7F2E8
+DOWN, LET_GO = -136, -6  # degrees of the arm: pulled down, and when the fire leaves it
+READY = 1.13  # seconds after a shot; from here to the next one the weight falls
 
 
 def draw(c: Canvas, f: Floor) -> None:
@@ -231,8 +236,8 @@ def _rubble(c: Canvas, x: int, w: int, y: float, ground: int, age: float, key: i
 
 
 def _engines(c: Canvas, m: int, ground: int, f: Floor, places: list) -> dict:
-    """One catapult for each attacker, at the nearer end of the field."""
-    out, taken = {}, {True: 0, False: 0}
+    """One trebuchet for each attacker, at the nearer end of the field. Returns where its fire leaves it."""
+    out, taken, big = {}, {True: 0, False: 0}, c.w >= 130
     for part, x, w, _ in places:
         blow = part.under_attack(f.now)
         if not blow or not blow.agent or blow.agent in out:
@@ -240,26 +245,80 @@ def _engines(c: Canvas, m: int, ground: int, f: Floor, places: list) -> dict:
         left = x + w / 2 < c.w / 2
         if taken[left] and not taken[not left]:
             left = not left
-        step = taken[left] * 11
+        away = m + (8 if big else 4) + taken[left] * (14 if big else 11)
         taken[left] += 1
-        bx = m + 1 + step if left else c.w - m - 10 - step
-        flight, landed = strikes(blow, f.now)
-        swing = min(1.0, flight * 3) if flight else max(0.0, 1 - landed * 1.6) if landed < 50 else 0.0
-        ink, lit = T.agents[blow.agent]
-        py = ground * 2 - 1
-        for i in range(9):
-            c.px(bx + i, py - 1, mix(ink, 0x000000, 0.35))
-        for i in (1, 2, 6, 7):
-            c.px(bx + i, py, 0xF7F2E8)
-        face = 1 if left else -1
-        px, base = bx + 4, py - 2
-        for k in range(8):  # the arm, thrown forward by a shot
-            tilt = -0.8 + 1.6 * swing
-            c.px(round(px + face * tilt * k * 0.8), round(base - k * (1 - 0.35 * abs(tilt))), lit)
-        if c.w >= 130:  # elsewhere a tower stands there
-            c.text(bx + 4, (ground * 2 - 14) // 2, GLYPHS[blow.agent], ink, attr=BOLD)
-        out[blow.agent] = (px + face * 5, base - 6)
+        firing = ago(blow, f.now) is None
+        beat = (f.now - blow.at) % BEAT if firing else READY
+        out[blow.agent] = _trebuchet(c, away if left else c.w - 1 - away, ground * 2 - 1, 1 if left else -1, *T.agents[blow.agent], beat, firing, big)
     return out
+
+
+def _swing(beat: float) -> float:
+    """Where the long arm points `beat` seconds after a shot, in degrees from straight up; forward is positive."""
+    if beat < FLIGHT:  # it swings through and trembles to a stop
+        return LET_GO + 42 * ease(beat / 0.2) + 9 * sin(beat * 24) * exp(-beat * 7)
+    if beat < READY:  # it is winched down again
+        return LET_GO + 42 - (42 + LET_GO - DOWN) * ease((beat - FLIGHT) / (READY - FLIGHT))
+    return DOWN + (LET_GO - DOWN) * ((beat - READY) / (BEAT - READY)) ** 2.2  # the weight falls
+
+
+def _trebuchet(c: Canvas, cx: int, foot: int, face: int, ink: int, lit: int, beat: float, firing: bool, big: bool) -> tuple[float, float]:
+    """`foot` is the pixel row its wheels stand on. The weight is the rival's colour, the rest is timber."""
+    legs, half, arm, short, wheel = (9, 4, 9, 4, 4) if big else (6, 2, 6, 3, 2)
+    if firing and beat < 0.14:
+        cx -= face  # the recoil
+    deck = foot - wheel + 1
+    pivot = deck - legs
+
+    def line(x0: float, y0: float, x1: float, y1: float, color: int, thick: bool = False) -> None:
+        n = max(1, round(max(abs(x1 - x0), abs(y1 - y0))))
+        for i in range(n + 1):
+            x, y = round(x0 + (x1 - x0) * i / n), round(y0 + (y1 - y0) * i / n)
+            c.px(x, y, color)
+            if thick:
+                c.px(x, y + 1, mix(color, 0x000000, 0.35))
+
+    def end(length: float, degrees: float) -> tuple[float, float]:
+        return cx + face * length * sin(radians(degrees)), pivot - length * cos(radians(degrees))
+
+    line(cx + half - 1, deck, cx + 1, pivot, TIMBER_DARK)  # the far legs
+    line(cx - half + 1, deck, cx - 1, pivot, TIMBER_DARK)
+    angle = _swing(beat)
+    hook = end(-short, angle)
+    tip = end(arm, angle)
+    wide, high = (2, 4) if big else (1, 3)
+    for j in range(high):  # it hangs, whatever the arm does
+        for i in range(-wide, wide + 1):
+            shade = lit if j == 0 else mix(ink, 0x000000, 0.3) if j == high - 1 or i == -wide * face else ink
+            c.px(round(hook[0]) + i, round(hook[1]) + 1 + j, shade)
+    line(*hook, *tip, TIMBER, thick=big)
+    line(cx - half, deck, cx, pivot, TIMBER)
+    line(cx + half, deck, cx, pivot, TIMBER)
+    if big:
+        line(cx - half + 2, deck - 4, cx + half - 2, deck - 4, TIMBER_DARK)
+    c.px(cx, pivot, BONE)
+    for i in range(-half - 1, half + 2):
+        c.px(cx + i, deck, TIMBER)
+        c.px(cx + i, deck + 1, TIMBER_DARK)
+    for side in (-1, 1):
+        x0 = cx + side * half - wheel // 2 + (side < 0)
+        for i in range(wheel):
+            for j in range(wheel):
+                if big and i in (0, 3) and j in (0, 3):
+                    continue
+                hub = big and i in (1, 2) and j in (1, 2)
+                c.px(x0 + i, foot - j, BONE if hub or not big else TIMBER_DARK)
+    if firing and beat > FLIGHT + 0.25:  # the next one already burns in the sling
+        x, y = end(arm + 1.5, angle)
+        for i in range(2):
+            for j in range(2):
+                c.px(round(x) + i, min(foot - 1, round(y)) + j, 0xFFFFFF if i == j == 0 else T.accent)
+        for k in range(1, 5):  # and trails fire once it flies
+            late = beat - k * 0.022
+            if late > READY:
+                x, y = end(arm + 1.5, _swing(late))
+                c.px(round(x), round(y), mix(T.accent, CRIMSON, k / 5), 1 - k / 6)
+    return end(arm + 1.5, LET_GO)
 
 
 def _siege(c: Canvas, x: int, w: int, top: int, ground: int, part: Part, f: Floor, engines: dict) -> None:

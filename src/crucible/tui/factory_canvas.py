@@ -88,7 +88,7 @@ def caption(f: Floor, part: Part) -> str:
         return f"{NAMES[by]} attacks it" if by else "under attack"
     if step.status is S.MERGED:
         if f.s.staged and not part.attacked and not f.whole_attacked:
-            return f"{tests(part.tests)}, attacked at the end" if part.tests else "joined, attacked at the end"
+            return "tested, attack later"
         return f"joined, {tests(part.tests)}" if part.tests else "joined"
     if step.status in (S.BUILDING, S.CONTRACT) and (step.holder or part.builder):
         return f"{NAMES[step.holder or part.builder]} builds it"

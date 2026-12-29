@@ -6,7 +6,7 @@ from test_v2_tui import BuildScript
 
 from crucible import settings
 from crucible.contracts import AgentId, ArenaMode
-from crucible.tui import WarRoomApp
+from crucible.tui import WarRoomApp, floor_colosseum
 from crucible.tui.arena_canvas import Canvas, mix
 from crucible.tui.build_state import BuildState
 from crucible.tui.factory_canvas import Floor, caption
@@ -173,7 +173,7 @@ def test_a_stage_that_is_not_attacked_says_when_it_will_be():
     floor = Floor(state, 80)
     assert caption(floor, part) == "joined, 9 tests"
     part.attacked = False
-    assert caption(floor, part) == "9 tests, attacked at the end"
+    assert caption(floor, part) == "tested, attack later"
     later = build_script.state_at(95)
     later.staged, later.parts["lamp"].attacked = True, False
     assert caption(Floor(later, 95), later.parts["lamp"]) == "joined, 9 tests"
@@ -184,3 +184,9 @@ def test_every_moment_of_an_attack_can_be_drawn(size):
     canvas = Canvas(*size)
     for at in range(80, 400, 3):
         lamp(at / 4, canvas)
+
+
+def test_the_arm_of_the_siege_engine_never_jumps_and_lets_go_when_the_shot_flies():
+    angles = [floor_colosseum._swing(i * floor_colosseum.BEAT / 1000) for i in range(1000)]
+    assert abs(angles[0] - floor_colosseum.LET_GO) < 1 and abs(angles[-1] - angles[0]) < 2  # one shot runs into the next
+    assert max(abs(a - b) for a, b in zip(angles, angles[1:], strict=False)) < 2 and abs(min(angles) - floor_colosseum.DOWN) < 0.5

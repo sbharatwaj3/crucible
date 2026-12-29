@@ -215,6 +215,7 @@ async def run_streaming(
     timeout: float,  # noqa: ASYNC109
     on_line: Callable[[str], Awaitable[None]],
     finished: Callable[[], bool] = lambda: False,
+    keep: int = STDERR_TAIL,
 ) -> ProcessResult:
     """Run `cmd`, feed `stdin`, hand each stdout line to `on_line`. Kills the tree on any way out. A child that has
     `finished` its answer and does not end is ended, and counts as one that ended well."""
@@ -253,7 +254,7 @@ async def run_streaming(
     async def read_err() -> None:
         while chunk := await proc.stderr.read(65536):
             err.extend(chunk)
-            del err[:-STDERR_TAIL]
+            del err[:-keep]
 
     tasks = [asyncio.ensure_future(c) for c in (feed(), read_out(), read_err())]
     pipes = asyncio.gather(*tasks)

@@ -6,7 +6,6 @@ Passing tests say nothing about a blank screen, and nobody but us sees the scree
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import re
 import shlex
@@ -23,6 +22,7 @@ from .checks import _resolve, clean_env
 START_SECONDS = 60  # a first start may have to build something
 SERVING_SECONDS = 10  # how long something without a page has to stay up
 PAGE_SECONDS = 45
+BROWSER_WORDS = 400_000  # characters; a busy computer makes a browser complain a lot, and the error we look for comes early
 PICTURE = ".warroom/screen.png"  # in the checkout, where the builder can look at it; git ignores the folder
 PROGRAMS = ("node", "npm", "uv", "python", "python3")  # what a plan may name; never a shell
 _PAGE = re.compile(r"https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?[^\s\"'<>)\]]*")
@@ -119,8 +119,12 @@ async def _visit(seen: Look, picture: Path | None) -> None:
             pass
 
         said = ""
-        with contextlib.suppress(SpawnError, StreamTimeout):
-            said = (await run_streaming(command, stdin="", env=clean_env(), cwd=Path(tmp), timeout=PAGE_SECONDS, on_line=ignore)).stderr_tail
+        try:
+            said = (await run_streaming(command, stdin="", env=clean_env(), cwd=Path(tmp), timeout=PAGE_SECONDS, on_line=ignore, keep=BROWSER_WORDS)).stderr_tail
+        except StreamTimeout as late:
+            said = late.stderr_tail
+        except SpawnError:
+            pass
         if errors := _SCRIPT_ERROR.findall(said):
             seen.problem = f"The page has a script error: {' '.join(errors[0].split())[:300]}"
         elif "ERR_CONNECTION_REFUSED" in said:

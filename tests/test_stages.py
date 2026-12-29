@@ -403,6 +403,21 @@ async def test_a_page_is_looked_at(here):
     assert bad.problem == "The page has a script error: Uncaught ReferenceError: nope is not defined"
 
 
+@pytest.mark.parametrize("ends", ["", "; import time; time.sleep(60)"])
+async def test_a_script_error_is_found_however_much_the_browser_says_after_it(tmp_path, monkeypatch, ends):
+    error = '[1:1:ERROR:CONSOLE(1)] "Uncaught ReferenceError: nope is not defined", source: http://localhost/ (1)'
+    noisy = tmp_path / "noisy.py"
+    noisy.write_text(f"import sys; print({error!r}, file=sys.stderr); print('noise ' * 5000, file=sys.stderr, flush=True){ends}", encoding="utf-8")
+    run = look.run_streaming
+    monkeypatch.setattr(look, "PAGE_SECONDS", 4)
+    monkeypatch.setattr(look, "browser", lambda: "a browser")
+    monkeypatch.setattr(look, "run_streaming", lambda command, **how: run([sys.executable, str(noisy)], **how))
+    seen = look.Look()
+    seen.url = "http://localhost:1"
+    await look._visit(seen, None)
+    assert "nope is not defined" in seen.problem
+
+
 # ---------------------------------------------------------------- the commands
 
 

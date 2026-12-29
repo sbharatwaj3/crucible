@@ -9,7 +9,7 @@ from crucible.contracts import AgentId, ArenaMode
 from crucible.tui import WarRoomApp, floor_colosseum
 from crucible.tui.arena_canvas import Canvas, mix
 from crucible.tui.build_state import BuildState
-from crucible.tui.factory_canvas import Floor, caption
+from crucible.tui.factory_canvas import Floor, caption, smooth_line
 from crucible.tui.floor import FLOORS
 from crucible.tui.pace import FPS, LIGHT, SLOWEST, WINDOW, Pace
 from crucible.tui.theme import THEMES
@@ -190,3 +190,34 @@ def test_the_arm_of_the_siege_engine_never_jumps_and_lets_go_when_the_shot_flies
     angles = [floor_colosseum._swing(i * floor_colosseum.BEAT / 1000) for i in range(1000)]
     assert abs(angles[0] - floor_colosseum.LET_GO) < 1 and abs(angles[-1] - angles[0]) < 2  # one shot runs into the next
     assert max(abs(a - b) for a, b in zip(angles, angles[1:], strict=False)) < 2 and abs(min(angles) - floor_colosseum.DOWN) < 0.5
+
+
+def test_a_line_that_moves_glides_instead_of_hopping():
+    def shown(shift):
+        c = Canvas(40, 20)
+        c.clear(0)
+        smooth_line(c, (5 + shift, 4), (31 + shift, 33 - shift), 0xFFFFFF)
+        return [half[i] & 255 for i in range(40 * 20) for half in (c.fg if c.ch[i] == "▀" else c.bg, c.bg)]
+
+    steps = [shown(i / 10) for i in range(30)]
+    assert max(abs(a - b) for one, two in zip(steps, steps[1:], strict=False) for a, b in zip(one, two, strict=True)) < 90  # of 255
+    light = [sum(step) for step in steps]
+    assert max(light) / min(light) < 1.12  # and it does not get brighter and darker on its way
+
+
+@pytest.mark.parametrize("size", [(80, 19), (160, 44), (230, 60)])
+def test_the_drawing_instrument_turns_in_small_steps(size):
+    """Nothing in the picture of the planning jumps from dark to bright between two pictures."""
+    from crucible.tui.launch_gate import GateView
+
+    state, canvas, before, worst = build_script.state_at(1), Canvas(*size), None, 0
+    for i in range(20):
+        canvas.clear(THEMES[ArenaMode.WARROOM].bg)
+        GateView._thinking(None, canvas, Floor(state, 1 + i / FPS), THEMES[ArenaMode.WARROOM])
+        rows = range(size[0] * (size[1] - 8))
+        now = [(ink >> s) & 255 for k in rows for ink in (canvas.fg[k] if canvas.ch[k] == "▀" else canvas.bg[k], canvas.bg[k]) for s in (16, 8, 0)]
+        assert any(v > 120 for v in now)
+        if before:
+            worst = max(worst, sum(abs(a - b) > 150 for a, b in zip(now, before, strict=True)) / len(now))
+        before = now
+    assert worst < 0.004

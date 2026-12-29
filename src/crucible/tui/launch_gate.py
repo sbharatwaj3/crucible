@@ -14,8 +14,7 @@ from crucible.contracts import ASSEMBLY, FOUNDATION, GateDecision, PipelineEntry
 from .arena_canvas import BOLD, ITALIC, Canvas, CanvasView, mix
 from .build_state import Part
 from .build_story import draw_strip
-from .factory_canvas import Floor, route, supports
-from .floor_studio import Ink
+from .factory_canvas import Floor, route, smooth_line, supports
 from .screens import Animated
 from .state import ease
 from .text import fit, wrap
@@ -66,8 +65,7 @@ class GateView(CanvasView):
     def _thinking(self, c: Canvas, f: Floor, t: Theme) -> None:
         """Nothing to show yet, so the drawing instrument turns: a solid that folds into smaller ones."""
         now, h = f.now, c.h - 8
-        ink = Ink(c.w, h)
-        cx, cy, r = ink.w / 2, ink.h / 2, min(ink.h * 0.42, 60)
+        cx, cy, r = c.w / 2, h + 1.5, min(h * 0.84, 34)
         who = [t.agents[a][0] for a in f.s.agents] or [t.accent]
         for shell in range(3):
             size, spin = r * (1 - shell * 0.3), now * (0.35 + shell * 0.22) * (-1 if shell % 2 else 1)
@@ -76,12 +74,13 @@ class GateView(CanvasView):
                 x, y, z = (1 if i & 1 else -1), (1 if i & 2 else -1), (1 if i & 4 else -1)
                 x, z = x * cos(spin) - z * sin(spin), x * sin(spin) + z * cos(spin)
                 y, z = y * cos(0.6) - z * sin(0.6), y * sin(0.6) + z * cos(0.6)
-                corners.append((cx + x * size * 0.75, cy + y * size * 0.62))
+                corners.append((cx + x * size * 0.75, cy + y * size * 0.62, z))
             for i in range(8):
                 for bit in (1, 2, 4):
                     if not i & bit:
-                        ink.line(corners[i], corners[i | bit], who[shell % len(who)])
-        ink.put(c, 0, 1)
+                        (ax, ay, az), (bx, by, bz) = corners[i], corners[i | bit]
+                        near = 0.5 - (az + bz) / 5.2  # the far edges sink into the dark
+                        smooth_line(c, (ax, ay), (bx, by), who[shell % len(who)], 0.35 + 0.65 * min(1.0, max(0.0, near)))
         name = NAMES[f.s.architect] if f.s.architect else "A model"
         centre(c, 0, c.w, h + 2, f"{name} is {f.s.step_words or 'planning the build'}", t.text, attr=BOLD)
         dots = "." * (1 + int(now * 2) % 3)

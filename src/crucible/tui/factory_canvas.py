@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from math import sin
+from math import ceil, floor, sin
 
 from crucible.contracts import AgentId, AgentVisualState, NodeStatus, ProviderQuotaStatus
 
@@ -286,6 +286,21 @@ def sparks(c: Canvas, x: float, y: float, age: float, key: int, color: int, coun
 
 def pulse(now: float, rate: float = 1.0) -> float:
     return 0.5 + 0.5 * sin(now * rate * 6.283)
+
+
+def smooth_line(c: Canvas, a: tuple[float, float], b: tuple[float, float], color: int, alpha: float = 1.0) -> None:
+    """Between two PIXELS that need not be whole. Each step is shared by the two pixels it lies between, so that a line
+    that moves glides instead of hopping, and where lines cross their colours mix."""
+    steep = abs(b[1] - a[1]) > abs(b[0] - a[0])
+    (x0, y0), (x1, y1) = sorted((p[::-1] if steep else p) for p in (a, b))
+    slope = (y1 - y0) / (x1 - x0) if x1 > x0 else 0.0
+    for x in range(floor(x0), ceil(x1) + 1):
+        share = alpha * max(0.0, min(1.0, x - x0 + 1, x1 - x + 1))  # its ends fade in and out as well
+        y = y0 + slope * (min(x1, max(x0, x)) - x0)
+        low = floor(y)
+        for side, weight in ((low, 1 - (y - low)), (low + 1, y - low)):
+            if share * weight > 0.03:
+                c.spark(*((side, x) if steep else (x, side)), color, share * weight)
 
 
 def calm(c: Canvas, now: float) -> float:

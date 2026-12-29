@@ -800,7 +800,7 @@ async def test_mock_edits_are_spread_over_the_turn_and_wait_at_the_gate(tmp_path
     assert not log and not tree_of(tmp_path)
     mock.gate.set()
     await task
-    assert 8 < sum(slept) < 12 and len(slept) == len(log)
+    assert 8 < sum(slept) < 12 and len(slept) == len(log) - 1  # what it used is told at the end
     edits = [i for i, e in enumerate(log) if e.payload.get("kind") == "edit"]
     assert len(edits) >= 4 and edits[-1] - edits[0] > len(log) / 3
     states = [e.visual_state.value for e in log if e.event_type == "agent_state"]

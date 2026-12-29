@@ -421,6 +421,11 @@ class ArenaState:
         if agent := self._agent(e):
             agent.model = clean(p["model"])
 
+    def _on_limits_read(self, e: ArenaEvent, p: dict, now: float) -> None:
+        """Only the transcript tells it."""
+
+    _on_model_usage = _on_limits_read
+
     def _on_brief_read(self, e: ArenaEvent, p: dict, now: float) -> None:
         self.reading, self.reader, self.read_at = p, e.agent, now
 

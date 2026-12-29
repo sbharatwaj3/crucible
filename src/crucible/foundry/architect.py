@@ -26,6 +26,7 @@ from crucible.contracts import (
 )
 from crucible.engine.exports import slugify
 from crucible.prompts import build as prompts
+from crucible.share import Rooms, lean, spare
 
 from .look import split
 from .sizes import scale
@@ -128,14 +129,18 @@ def stage_problems(draft: StagedDraft, size: Size | None, stacks: Sequence[str] 
 
 def staged_plan(
     draft: StagedDraft, *, run_id: str, kind: PipelineEntryKind, profile: RepoProfile, seats: Sequence[AgentId], size: Size,
-    mode: ArenaMode = ArenaMode.WARROOM,
+    mode: ArenaMode = ArenaMode.WARROOM, lead: AgentId | None = None, rooms: Rooms | None = None,
 ) -> ExecutionPlan:  # fmt: skip
     """One builder for everything, one stage after the other. A rival looks at the whole, in a large project at what is hard too."""
-    builder = _Crew(seats).pick("contracts")["assigned_builder"]
+    builder = _Crew(seats, rooms or {}).pick("contracts")["assigned_builder"]
     rivals = [a for a in seats if a.family != builder.family] or [a for a in seats if a != builder] or [builder]
     last = len(draft.stages) - 1
     attacked = [n for n, stage in enumerate(draft.stages) if n == last or (stage.hard and size == "full")]
-    first = crc32(run_id.encode())  # so that it is not the same rival in every build
+    if idle := [a for a in rivals if lead and lead.family != builder.family and a.family != lead.family]:
+        rivals, first = [*idle, *(a for a in rivals if a not in idle)], 0  # the lead has had work, so somebody else is first
+    else:
+        first = crc32(run_id.encode())  # so that it is not the same rival in every build
+        first = rivals.index(lean(rivals[first % len(rivals)], rivals, rooms or {}))
     names = [FOUNDATION, *(f"stage-{n}" for n in range(2, last + 1)), ASSEMBLY]
     tasks = [
         WorktreeTask(
@@ -160,6 +165,8 @@ def to_plan(
     profile: RepoProfile,
     seats: Sequence[AgentId],
     mode: ArenaMode = ArenaMode.WARROOM,
+    lead: AgentId | None = None,
+    rooms: Rooms | None = None,
 ) -> ExecutionPlan:
     """A sound draft as tasks, in the order they are drawn: foundation, parts, assembly."""
     parts = {p.node_id: p for p in draft.parts}
@@ -170,7 +177,7 @@ def to_plan(
             waves[node_id] = 1 + max((wave(d) for d in parts[node_id].depends_on if d in parts), default=0)
         return waves[node_id]
 
-    crew = _Crew(seats)
+    crew = _Crew(seats, rooms or {})
     tasks = [
         WorktreeTask(
             node_id=FOUNDATION, title="Shared base", wave=0, role="contracts", owned_globs=tidy(draft.foundation_globs),
@@ -308,7 +315,8 @@ def _package_problems(draft: Draft, profile: RepoProfile | None) -> list[str]:
 class _Crew:
     """Who builds and who attacks, as announced before the start. Who is resting can still change it."""
 
-    def __init__(self, seats: Sequence[AgentId]) -> None:
+    def __init__(self, seats: Sequence[AgentId], rooms: Rooms) -> None:
+        self._rooms = rooms
         self._building = dict.fromkeys(seats, 0)
         self._attacking = dict.fromkeys(seats, 0)
 
@@ -317,8 +325,9 @@ class _Crew:
         builder = min(self._building, key=lambda a: (a.family != wanted, self._building[a]))
         if self._building[builder] > min(self._building.values()) + 1 and kind != "contracts":
             builder = min(self._building, key=self._building.get)
+        builder = lean(builder, self._building, self._rooms, self._building)
         self._building[builder] += 1
         rivals = [a for a in self._attacking if a.family != builder.family] or [a for a in self._attacking if a != builder]
-        reviewer = min(rivals, key=self._attacking.get) if rivals else builder
+        reviewer = min(rivals, key=lambda a: (self._attacking[a], -spare(a, self._rooms))) if rivals else builder
         self._attacking[reviewer] += 1
         return {"assigned_builder": builder, "assigned_reviewer": reviewer}

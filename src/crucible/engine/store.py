@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
@@ -224,6 +225,20 @@ class Store:
         if not matches:
             raise LookupError(f"No run matches {ref!r}. See them all with: crucible history")
         return matches[0]
+
+    def tokens_since(self, when: datetime) -> dict[AgentId, int]:
+        """New tokens per family in real runs that began after `when`. What was read again costs next to nothing."""
+        rows = self._db.execute(
+            "SELECT e.data FROM events e JOIN runs r USING (run_id) WHERE NOT r.mock AND r.started_at >= ? AND e.data LIKE '%\"model_usage\"%'",
+            (when.isoformat(timespec="seconds"),),
+        )
+        used: dict[AgentId, int] = {}
+        for (data,) in rows:
+            event = json.loads(data)
+            if event["event_type"] == "model_usage" and event["agent"]:
+                family = AgentId(event["agent"]).family
+                used[family] = used.get(family, 0) + event["payload"]["fresh"] + event["payload"]["written"]
+        return used
 
     def leaderboard(self) -> list[AgentStanding]:
         """Best first. Only completed real runs are ever counted."""

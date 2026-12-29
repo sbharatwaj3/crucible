@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Callable
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -20,14 +21,18 @@ from crucible.contracts import (
     AgentId,
     AgentProvider,
     AgentVisualState,
+    ArenaEvent,
     ConceptPitch,
     EventCallback,
     EventType,
     IdeationBrief,
     RoundKind,
     RuleCode,
+    Spent,
     UserDirective,
 )
+from crucible.providers.limits import read_refusal
+from crucible.share import Rooms, spare, tally, told
 
 from .answers import RuleBreak
 from .exports import RunResult
@@ -59,8 +64,10 @@ class LiveSession:
     replay = None
 
     def __init__(
-        self, brief: IdeationBrief, providers: dict[AgentId, AgentProvider], store: Store, *, mock: bool
-    ) -> None:
+        self, brief: IdeationBrief, providers: dict[AgentId, AgentProvider], store: Store, *, mock: bool,
+        lead: AgentId = AgentId.CLAUDE, look: Callable[[], Awaitable[Rooms]] | None = None,
+    ) -> None:  # fmt: skip
+        """`look` tells how much of its limit each family has left."""
         if len(providers) < 2:
             raise ValueError("A debate needs at least two providers.")
         self.brief = brief
@@ -68,8 +75,14 @@ class LiveSession:
         self.providers = providers
         self.agents = [agent for agent in AgentId if agent in providers]
         self.models = {a: label for a in self.agents if (label := getattr(providers[a], "model_label", ""))}
+        self.lead = next((a for a in self.agents if a.family == lead.family), self.agents[0])
         self.store = store
         self.mock = mock
+        self.spent: list[Spent] = []  # what each model has used so far
+        self.stand_ins: list[str] = []  # who did whose work, in words
+        self._look, self._rooms = look, {}
+        self._used_up: set[AgentId] = set()  # families that ran into their limit
+        self._untold: list[ArenaEvent] = []  # use that would unmask the champion's author
         self.result: RunResult | None = None
         self.concepts: list[ConceptPitch] = []  # in slot order; slots are random, so order says nothing
         self._steering = Steering()
@@ -190,9 +203,20 @@ class LiveSession:
 
         return await self._steering.play(partial(self._announce_round, kind), work)
 
-    async def _turn(self, agent: AgentId, kind: RoundKind, ask: Ask, attempt: asyncio.Event) -> Any:
-        """One agent's result, or None if it failed. Raises only when it is cancelled."""
-        feed = AgentFeed(self._stream, agent, kind, attempt, [c.codename for c in self.concepts], self._note_model)
+    async def _turn(
+        self, agent: AgentId, kind: RoundKind, ask: Ask, attempt: asyncio.Event, player: AgentId | None = None
+    ) -> Any:
+        """One agent's result, or None if it failed. Raises only when it is cancelled. `player` is who does it, if
+        that is somebody else: whoever has used up its limit has its work done by another."""
+        if not player and agent.family in self._used_up:
+            if player := self._stand_in(agent, kind):
+                self._hand_over(agent, player, kind)
+        player = player or agent
+        own = player == agent
+        feed = AgentFeed(
+            self._stream, agent, kind, attempt, [c.codename for c in self.concepts],
+            *([self._note_model] if own else [lambda agent, model: None]), self._count,
+        )  # fmt: skip
         state, status = OPENING[kind]
         feed.emit("agent_state", visual_state=state, summary=status)
         limit = self.brief.timeout_seconds_per_turn
@@ -200,7 +224,7 @@ class LiveSession:
             prompt = ask.prompt
             for retried in (False, True):
                 async with asyncio.timeout(limit + GRACE_SECONDS):  # in case a provider misses its own
-                    answer = await self.providers[agent].invoke_structured(
+                    answer = await self.providers[player].invoke_structured(
                         prompt=prompt,
                         response_model=ask.model,
                         web_research=self.brief.web_research,
@@ -221,6 +245,7 @@ class LiveSession:
                         "Do the whole task again and fix exactly that."
                     )
             feed.emit("agent_state", visual_state=AgentVisualState.DONE)
+            self._used_up.discard(player.family)  # it was only busy, or its limit has ended
             return result
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():
@@ -232,9 +257,29 @@ class LiveSession:
             if asyncio.current_task().cancelling():  # some clients turn our cancel into an error of their own
                 raise asyncio.CancelledError from error
             reason = str(error) or type(error).__name__
-        if not attempt.is_set():
-            self._report_failure(feed, agent, kind, reason)
+        if attempt.is_set():
+            return None
+        if "no valid JSON" not in reason and read_refusal(reason, time.time())[0]:
+            self._used_up.add(player.family)
+            if other := self._stand_in(agent, kind):
+                self._hand_over(agent, other, kind)
+                return await self._turn(agent, kind, ask, attempt, other)
+        self._report_failure(feed, agent, kind, reason)
         return None
+
+    def _hand_over(self, agent: AgentId, other: AgentId, kind: RoundKind) -> None:
+        words = f"{AGENT_NAMES[other]} does the work of {AGENT_NAMES[agent]} in round {ROUND_INDEX[kind]}"
+        self.stand_ins.append(words)
+        self._emit("run_error", summary=f"{AGENT_NAMES[agent]} has used up its limit. {words}.", payload={"fatal": False})
+
+    def _stand_in(self, agent: AgentId, kind: RoundKind) -> AgentId | None:
+        """Who does the work of somebody whose limit is used up. Ideas have to be defended by somebody. The rest the
+        others do anyway, and nobody may judge its own idea in another's name, unless only one model is left: then it
+        debates itself, as it may from the start. The blueprint has its own order of writers."""
+        left = [a for a in self.agents if a.family not in self._used_up]
+        if not left or kind is RoundKind.SYNTHESIS or (kind is not RoundKind.MUTATE_OR_KILL and len({a.family for a in left}) > 1):
+            return None
+        return max(left, key=lambda a: spare(a, self._rooms))
 
     def _report_failure(self, feed: AgentFeed, agent: AgentId, kind: RoundKind, reason: str) -> None:
         self._failures[agent] = reason
@@ -256,6 +301,20 @@ class LiveSession:
         if model and self.models.get(agent) != model and self._kind is not RoundKind.SYNTHESIS:
             self.models[agent] = model
             self._emit("model_reported", agent=agent, summary=f"{AGENT_NAMES[agent]} runs {model}", payload={"model": model})
+
+    def _count(self, event: ArenaEvent) -> None:
+        """What a turn has used. Whoever writes the blueprint is usually the champion's author, so that waits."""
+        tally(self.spent, event.agent, event.payload)
+        if self._kind is RoundKind.SYNTHESIS:
+            self._untold.append(event)
+        else:
+            self._emit("model_usage", agent=event.agent, payload=event.payload)
+
+    async def _see_limits(self) -> None:
+        """Beside round 1 and never in its way."""
+        if self._look:
+            self._rooms = await self._look()
+            self._emit("limits_read", **told(self.lead, self._rooms, self.agents))
 
     def _emit(self, event_type: EventType, **fields: Any) -> None:
         self._stream.emit(event_type, round_kind=self._kind, **fields)

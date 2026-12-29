@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from crucible.contracts import (
+    AgentId,
     ArenaMode,
     DuelOutcome,
     ExecutionPlan,
@@ -65,6 +66,7 @@ class BuildRequest:
     size: Size | None = None  # None: one model has a look and suggests it
     council: bool = False  # nobody has debated this yet, so the others are asked once how they would do it
     asked: str = ""  # what the user wrote before the debate, word for word
+    lead: AgentId | None = None  # family that draws the plan; None: the one in the settings
 
 
 class Build(BaseModel):

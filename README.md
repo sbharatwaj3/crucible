@@ -195,6 +195,7 @@ crucible resume                       go on with a build that was stopped
 crucible replay latest --speed 6      watch an old one again
 crucible history                      past debates, and which model wins most
 crucible folder                       where everything it makes is kept; add a path to change it
+crucible --lead gpt                   GPT leads instead of Claude; also works with run, ship, build, feat and resume
 crucible doctor --write-check         checks that every model answers and can change files
 ```
 
@@ -227,11 +228,28 @@ stops only the picture.
 </details>
 
 <details>
+<summary><b>Who leads, and who gets how much of the work?</b></summary>
+
+<br>
+
+Claude leads unless you say otherwise: `--lead gpt` or `--lead gemini` for one run, or `"lead": "gpt"` in `~/.crucible/settings.json` for good. In a debate
+the lead reads your prompt back to you and steps in first when somebody cannot write the winner up; all models still pitch, attack and vote alike. In a
+build it judges the size, draws the plan and repairs it.
+
+Before every run each CLI is asked how much of its limit is left, which costs nothing. `crucible doctor` shows it too. Work still goes to the model that is
+best at it, unless another one has at least 35 points more left. At the end you see each model's share of the working time.
+
+If a CLI does not say what is left, give it a weekly budget of new tokens in the same file, and Crucible counts its own use against it:
+`"budgets": {"gemini": 3000000}`.
+
+</details>
+
+<details>
 <summary><b>What happens when a model reaches its limit?</b></summary>
 
 <br>
 
-In a debate the others carry on, and the screen says so. In a build another model goes on from the saved work. If all of them are out, the build says
+In a debate the others carry on and defend its ideas for it, and the screen says so. If only one is left, it debates itself. In a build another model goes on from the saved work. If all of them are out, the build says
 until when it waits and goes on by itself, and `crucible resume` picks up one that you stopped.
 
 </details>

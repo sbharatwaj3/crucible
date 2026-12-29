@@ -989,6 +989,8 @@ def arena(store, tmp_path):
 CONCEPT_FATE = {"codename", "one_liner", "integrity"}
 PAYLOAD_KEYS = {
     "run_started": {"run_id", "topic", "mode", "mock", "agents", "brief", "models"},
+    "model_usage": {"model", "ms", "fresh", "cached", "written"},
+    "limits_read": {"lead", "left", "counted"},
     "round_started": {"index", "title", "restart"},
     "rule_triggered": set(),
     "agent_state": set(),
@@ -1010,7 +1012,7 @@ PAYLOAD_KEYS = {
     "finalists_masked": {"labels"},
     "vote_cast": {"ranking", "scores", "rationale"},
     "champion_crowned": {"codename", "tally", "decided_by"},
-    "champion_unmasked": {"blueprint", "authors", "tally", "graveyard", "export_dir", "saving_attack_id"},
+    "champion_unmasked": {"blueprint", "authors", "tally", "graveyard", "export_dir", "saving_attack_id", "spent"},
     "user_directive": {"id", "text", "hard_steer"},
     "hard_steer": {"id", "text"},
     "run_error": {"fatal"},

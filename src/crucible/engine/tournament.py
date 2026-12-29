@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from collections.abc import Awaitable, Callable
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -39,6 +40,7 @@ from crucible.contracts import (
     RuleCode,
     UserDirective,
 )
+from crucible.share import Rooms, spare
 
 from . import answers, scoring
 from .explain import explain
@@ -65,9 +67,11 @@ class CrucibleEngine(LiveSession):
         reveal_pause: float = 0.35,
         read_brief: bool = False,
         plain_words: bool = False,
+        lead: AgentId = AgentId.CLAUDE,
+        look: Callable[[], Awaitable[Rooms]] | None = None,
     ) -> None:
         """Without a store the run is kept in memory only; the exported files are written either way."""
-        super().__init__(brief, providers, store or Store(Path(":memory:")), mock=mock)
+        super().__init__(brief, providers, store or Store(Path(":memory:")), mock=mock, lead=lead, look=look)
         self.rules = MODE_RULES[brief.mode]
         self.compiler = compiler
         self.runs_dir = runs_dir or default_runs_dir()
@@ -81,23 +85,22 @@ class CrucibleEngine(LiveSession):
     # ------------------------------------------------------------ the tournament
 
     async def _play(self) -> None:
-        reading = asyncio.create_task(self._read_brief()) if self.read_brief else None
+        aside = [asyncio.create_task(self._see_limits())]
+        if self.read_brief:
+            aside.append(asyncio.create_task(self._read_brief()))
         try:
             await self._rounds()
         finally:
-            if reading:
-                await cancel_and_wait(reading)
+            for task in aside:
+                await cancel_and_wait(task)
 
     async def _read_brief(self) -> None:
-        """One quick call, beside round 1 and never in its way: how a model read the prompt, for the viewer."""
-        reader = self.agents[0]
-
-        async def ignore(_event: ArenaEvent) -> None: ...
-
+        """One quick call, beside round 1 and never in its way: how the lead read the prompt, for the viewer."""
+        reader = self.lead
         try:
             reading = await self.providers[reader].invoke_structured(
                 prompt=self.compiler.read_brief(self.brief), response_model=BriefReading, web_research=False,
-                effort="low", timeout_seconds=90, on_event=ignore,
+                effort="low", timeout_seconds=90, on_event=self._count_only,
             )
         except Exception as error:  # nice to have: without it the screen shows the user's own words only
             log.warning("the prompt could not be read back: %s", error)
@@ -336,7 +339,8 @@ class CrucibleEngine(LiveSession):
 
     async def _synthesis(self, ballots: list[RankedBallot], tally: scoring.Tally) -> None:
         champion, *runners_up = [self._concept(slot) for slot in tally.order]
-        writers = list(dict.fromkeys([champion.author, *(c.author for c in runners_up), *self.agents]))
+        writers = list(dict.fromkeys([champion.author, self.lead, *(c.author for c in runners_up), *self.agents]))
+        writers.sort(key=lambda a: a.family in self._used_up)
 
         async def work(directives: list[UserDirective], attempt: asyncio.Event) -> tuple[AgentId | None, Any]:
             self._failures.clear()
@@ -380,9 +384,15 @@ class CrucibleEngine(LiveSession):
             plan = ChampionBlueprint(
                 champion_slot=champion.slot_id, origin_agent=champion.author, **written | {"codename": champion.codename}
             )
-            plain = await explain(self.providers, self.compiler, self.brief, directives, plan, writer)
+            order = sorted(self.agents, key=lambda a: (a.family in self._used_up, a != self.lead, -spare(a, self._rooms)))
+            asked = {a: self.providers[a] for a in order}
+            plain = await explain(asked, self.compiler, self.brief, directives, plan, writer, self._count_only)
             written["plain"] = plain and plain.model_dump()
         return written
+
+    async def _count_only(self, event: ArenaEvent) -> None:
+        if event.event_type == "model_usage":
+            self._count(event)
 
     def _finish(
         self,
@@ -424,6 +434,8 @@ class CrucibleEngine(LiveSession):
             written_by=writer,
             blueprint=blueprint,
             export_dir=folder,
+            spent=self.spent,
+            stand_ins=self.stand_ins,
         )
         self._emit("rule_triggered", rule=RuleCode.IDENTITY_UNMASK, summary="Masks off")
         graveyard = [
@@ -443,8 +455,11 @@ class CrucibleEngine(LiveSession):
                 "graveyard": graveyard,
                 "export_dir": folder,
                 "saving_attack_id": self.result.saving_attack_id,
+                "spent": [s.model_dump(mode="json") for s in self.spent],
             },
         )
+        for event in self._untold:
+            self._emit("model_usage", agent=event.agent, payload=event.payload)
         for agent in self.agents:
             self._emit("agent_state", agent=agent, visual_state=AgentVisualState.DONE)
         for agent, reason in self._failures.items():

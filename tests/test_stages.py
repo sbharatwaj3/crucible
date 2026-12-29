@@ -452,7 +452,7 @@ def test_a_long_prompt_comes_from_a_file(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(runtime, "build_ship", lambda brief, **kw: seen.append((brief, kw)))
     monkeypatch.setattr("crucible.cli._play", lambda session, window: None)
-    monkeypatch.setattr("crucible.cli._picks", lambda models, mock: [])
+    monkeypatch.setattr("crucible.cli._picks", lambda models, mock, lead: [])
     file = tmp_path / "prompt.md"
     file.write_text("A sea. " * 3000, encoding="utf-8")
     done = CliRunner().invoke(app, ["ship", "--prompt-file", str(file), "--yes", "--size", "quick", "--timeout", "900", "--no-kill-list", "-k", "boring"])

@@ -107,13 +107,14 @@ class AgentFeed:
         attempt: asyncio.Event,
         codenames: list[str],
         note_model: Callable[[AgentId, str], None] = lambda agent, model: None,
+        count: Callable[[ArenaEvent], None] = lambda event: None,
     ) -> None:
         self._stream = stream
         self._agent = agent
         self._kind = kind
         self._attempt = attempt
         self._codenames = codenames
-        self._note_model = note_model
+        self._note_model, self._count = note_model, count
         self._own_concepts = kind in (RoundKind.DIVERGE, RoundKind.MUTATE_OR_KILL)
         self._last_search: tuple[str, str] | None = None
 
@@ -124,10 +125,7 @@ class AgentFeed:
         elif event.event_type == "agent_stream_chunk" and not self._own_concepts:
             self.emit("agent_stream_chunk", detail=event.detail)
         elif event.event_type == "model_usage":
-            # The one who writes the blueprint is usually the champion's author, so nobody is named there.
-            last = self._kind == RoundKind.SYNTHESIS
-            payload = event.payload | {"model": ""} if last else event.payload
-            self._stream.emit("model_usage", agent=None if last else self._agent, round_kind=self._kind, payload=payload)
+            self._count(event)
         elif event.event_type == "web_search":
             search = (event.payload.get("kind", "search"), event.url_or_query or "")
             if search != self._last_search and not self.is_telling(f"{event.summary} {search[1]}"):

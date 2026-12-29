@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, PositiveInt, ValidationError
 
 from .contracts import AgentId, ArenaMode
 
@@ -27,6 +28,8 @@ class Settings(BaseModel):
     motion: Literal["auto", "full", "light", "still"] = "auto"  # how much the pictures move; auto: as much as the computer can
     seen_home: bool = False
     folder: str | None = None  # for everything we make; None until somebody has been asked
+    lead: AgentId = AgentId.CLAUDE  # family that draws the plans and hands out the work
+    budgets: dict[AgentId, PositiveInt] = {}  # family -> new tokens in seven days, for one whose CLI does not say what is left
 
 
 def _path() -> Path:
@@ -35,9 +38,16 @@ def _path() -> Path:
 
 
 def load() -> Settings:
+    """People edit this file by hand, so one bad entry must not cost them the others."""
     try:
-        return Settings.model_validate_json(_path().read_text(encoding="utf-8"))
-    except (OSError, ValidationError, UnicodeDecodeError):
+        said = json.loads(_path().read_text(encoding="utf-8"))
+        try:
+            return Settings.model_validate(said)
+        except ValidationError as error:
+            wrong = {e["loc"][0] for e in error.errors() if e["loc"]}
+            log.warning("%s: these entries are not usable and count as not set: %s", _path(), ", ".join(map(str, wrong)))
+            return Settings.model_validate({k: v for k, v in said.items() if k not in wrong})
+    except (OSError, ValueError, AttributeError):
         return Settings()
 
 

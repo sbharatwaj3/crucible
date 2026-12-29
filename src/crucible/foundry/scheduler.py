@@ -65,6 +65,7 @@ from crucible.engine.store import RunStatus, Store, default_runs_dir
 from crucible.engine.stream import EventStream
 from crucible.prompts import build as prompts
 from crucible.prompts import stages
+from crucible.share import Rooms, spare, tally, told
 
 from . import architect, net, report
 from .checkpoints import Build, BuildRequest, Checkpoints
@@ -162,8 +163,11 @@ class FoundryScheduler:
         last_seq: int = 0,
         clock_ms: int = 0,
         saved: Build | None = None,
+        spent: Sequence[Spent] = (),
+        look: Callable[[], Awaitable[Rooms]] | None = None,
     ) -> None:
-        """For `ship`, `run_id` is the debate's, `last_seq` and `clock_ms` those of its last event."""
+        """For `ship`, `run_id` is the debate's, `last_seq` and `clock_ms` those of its last event, `spent` what it used.
+        `look` tells how much of its limit each family has left."""
         if not providers:
             raise ValueError("A build needs at least one provider.")
         self.request = request
@@ -197,7 +201,9 @@ class FoundryScheduler:
         self._turns: Counter[AgentId] = Counter()
         self._suite: tuple[int, ProofFailure | None] | None = None  # the last run on the integration branch as it is
         self._proposals: list[Proposal] | None = None  # how the others would do it; None until they have been asked
-        self._had = sum(s.ms for s in saved.spent) if saved else 0  # going on is a new yes, so it counts from here
+        self._before = [s.model_copy() for s in spent]
+        self._had = sum(s.ms for s in (saved.spent if saved else spent))  # going on is a new yes, so it counts from here
+        self._look, self._rooms = look, {}
         self._stopped = False  # the limit of this size is reached, nothing new is begun
         self._net = False  # the internet was there when this began, so it can be missed
         self._cuts = 0  # turns in a row that reached nobody
@@ -213,6 +219,8 @@ class FoundryScheduler:
         checker: Callable[[Keeper], Checker],
         quota: Callable[[Sequence[AgentId], Emit], Quota],
         mode: ArenaMode | None = None,
+        lead: AgentId | None = None,
+        look: Callable[[], Awaitable[Rooms]] | None = None,
     ) -> FoundryScheduler:
         """Go on with a build. LookupError messages are for the user."""
         checkpoints = Checkpoints(store)
@@ -226,10 +234,10 @@ class FoundryScheduler:
             raise LookupError(f"Run {run_id} never got as far as building, so there is nothing to go on with.")
         if saved.phase == "done" and all(t.status is NodeStatus.MERGED for t in saved.plan.tasks):
             raise LookupError(f"Run {run_id} is finished, every part is joined.")
-        request = dataclasses.replace(saved.request, mode=mode) if mode else saved.request
+        request = dataclasses.replace(saved.request, mode=mode or saved.request.mode, lead=lead or saved.request.lead)
         events = store.load_events(run_id)
         return cls(
-            request, providers, store, keeper=keeper, checker=checker, quota=quota, run_id=run_id, saved=saved,
+            request, providers, store, keeper=keeper, checker=checker, quota=quota, run_id=run_id, saved=saved, look=look,
             last_seq=events[-1].seq if events else 0, clock_ms=events[-1].timestamp_ms if events else 0,
         )  # fmt: skip
 
@@ -277,7 +285,7 @@ class FoundryScheduler:
             await self._stream.send_unrecorded("run_error", summary=summary, payload={"fatal": True})
             return
         self._stream = _Stream(self.store, self._run_id, on_event, self._last_seq, self._clock_ms)
-        self.build = self.build or Build(run_id=self._run_id, request=self.request)
+        self.build = self.build or Build(run_id=self._run_id, request=self.request, spent=self._before)
         if self.build.plan:
             self.build.plan.mode = self.mode
         self._quota = self._make_quota(self.agents, self._emit)
@@ -378,6 +386,9 @@ class FoundryScheduler:
         self._warn(f"How this build ended could not be saved ({problem}).")
 
     async def _play(self) -> None:
+        await self._see_limits()
+        if self._look:
+            self._emit("limits_read", **told(self._planners()[0], self._rooms, self.agents))
         build, request = self.build, self.request
         name = build.plan.project_name if build.plan else _absolute(request.repo).name
         payload = {
@@ -425,7 +436,8 @@ class FoundryScheduler:
         build, request = self.build, self.request
         draft = await self._steering.play(lambda restart: None, lambda directives, attempt: self._draft(directives))
         profile = build.profile or new_profile(_absolute(request.repo), draft.stack, draft.packages)
-        about = {"run_id": self._run_id, "kind": request.entry_kind, "profile": profile, "seats": self.agents, "mode": self.mode}
+        about = {"run_id": self._run_id, "kind": request.entry_kind, "profile": profile, "seats": self.agents, "mode": self.mode,
+                 "lead": self._planners()[0], "rooms": self._rooms}  # fmt: skip
         if isinstance(draft, StagedDraft):
             build.plan = architect.staged_plan(draft, size=self.request.size or "normal", **about)
         else:
@@ -487,8 +499,17 @@ class FoundryScheduler:
         return [p for p in await asyncio.gather(*(ask(a) for a in others)) if p]
 
     def _planners(self) -> list[AgentId]:
-        """Claude first. Whoever drew the plan also repairs it."""
-        return sorted(self.agents, key=lambda a: (a != self._architect, a.family != architect.AFFINITY["contracts"]))
+        """The lead first. Whoever drew the plan also repairs it."""
+        lead = self.request.lead or AgentId.CLAUDE
+        return sorted(self.agents, key=lambda a: (a != self._architect, a.family != lead.family, -spare(a, self._rooms)))
+
+    def _spare(self, agent: AgentId) -> float:
+        """Who should get the next job that is nobody's in particular: the one with the highest."""
+        return spare(agent, self._rooms, self._turns[agent])
+
+    async def _see_limits(self) -> None:
+        if self._look:
+            self._rooms = await self._look()
 
     async def _ask_architect(self, prompt: str) -> architect.Draft:
         model = PlanDraft if self.build.profile else StagedDraft
@@ -884,7 +905,7 @@ class FoundryScheduler:
         failed: set[AgentId] = set()
         limits, cut = 0, False
         while True:
-            wanted = [task.assigned_builder, *sorted(self.agents, key=self._turns.__getitem__)]
+            wanted = [task.assigned_builder, *sorted(self.agents, key=self._spare, reverse=True)]
             not_again = {*avoid, *failed}
             agent = await self._borrow(wanted, not_again if self._awake(not_again) else avoid)
             try:
@@ -908,6 +929,7 @@ class FoundryScheduler:
             self._quota.note(turn)
             if turn.rate_limited or turn.auth_error:
                 limits += 1
+                await self._see_limits()
                 if limits > MAX_LIMITS:
                     raise WorkshopError("Every model kept running into its limits. Try again later.")
                 reason = f"{AGENT_NAMES[agent]} has to stop for now, so somebody else goes on."
@@ -1073,7 +1095,7 @@ class FoundryScheduler:
             if not self._soon(avoid):  # an attack is never worth hours of waiting
                 break
             try:
-                order = sorted(self.agents, key=lambda a: (a != task.assigned_reviewer, self._turns[a]))
+                order = sorted(self.agents, key=lambda a: (a != task.assigned_reviewer, -self._spare(a)))
                 reviewer = await self._borrow(order, avoid)
             except WorkshopError:
                 break
@@ -1314,7 +1336,7 @@ class FoundryScheduler:
         builder = task.assigned_builder
         rivals = [a for a in self.agents if a.family != builder.family] or [a for a in self.agents if a != builder]
         if rivals and task.assigned_reviewer not in rivals:
-            task.assigned_reviewer = min(rivals, key=self._turns.__getitem__)
+            task.assigned_reviewer = max(rivals, key=self._spare)
 
     # ------------------------------------------------------------ what goes into a prompt
 
@@ -1385,13 +1407,7 @@ class FoundryScheduler:
 
     def _tally(self, agent: AgentId, used: Mapping[str, Any]) -> None:
         """What this build has used up so far, model by model."""
-        spent = self.build.spent
-        row = next((s for s in spent if (s.agent, s.model) == (agent, used["model"])), None)
-        if not row:
-            spent.append(row := Spent(agent=agent, model=used["model"]))
-        row.turns += 1
-        for name in ("ms", "fresh", "cached", "written"):
-            setattr(row, name, getattr(row, name) + used[name])
+        tally(self.build.spent, agent, used)
 
     def _listen(self, told: set[str]) -> Emit:
         """`_emit` that remembers what was said, so that nothing is announced twice or not at all."""

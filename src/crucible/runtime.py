@@ -5,18 +5,20 @@ from __future__ import annotations
 import asyncio
 import re
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
 from rich.markup import escape
 
+from . import settings
 from .contracts import (
     AGENT_NAMES,
     STATUS_WORDS,
     TAG_WORDS,
     AgentId,
+    AgentProvider,
     ArenaEvent,
     ArenaMode,
     ChampionBlueprint,
@@ -28,6 +30,7 @@ from .contracts import (
     PipelineEntryKind,
     RunSession,
     Size,
+    Spent,
 )
 from .engine.exports import slugify
 from .engine.store import Store
@@ -37,9 +40,11 @@ from .foundry.gauntlet import GauntletEngine
 from .foundry.scheduler import BuildRequest, FoundryScheduler
 from .foundry.worktree_mgr import WorktreeManager
 from .prompts import TemplateCompiler
+from .providers import usage
 from .providers.mock_content import DEMO_BRIEF
 from .providers.quota import QuotaManager
 from .providers.registry import Pick, build_providers
+from .share import Rooms, share_line
 
 COLOURS = {AgentId.CLAUDE: "#E08A63", AgentId.GEMINI: "#06B6D4", AgentId.GPT: "#10B981"}
 
@@ -52,12 +57,21 @@ def build_session(
     speed: float = 1.0,
     gate: asyncio.Event | None = None,
     runs_dir: Path | None = None,
+    lead: AgentId | None = None,
 ) -> CrucibleEngine:
     pause = {"reveal_pause": 0} if mock and speed == 0 else {}
     providers = build_providers(mock=mock, speed=speed, picks=picks, gate=gate)
     return CrucibleEngine(
-        brief, providers, TemplateCompiler(), store=Store(), runs_dir=runs_dir, mock=mock, read_brief=True, plain_words=True, **pause
-    )
+        brief, providers, TemplateCompiler(), store=Store(), runs_dir=runs_dir, mock=mock, read_brief=True, plain_words=True,
+        lead=lead or settings.load().lead, look=_look(providers, mock), **pause
+    )  # fmt: skip
+
+
+def _look(providers: Mapping[AgentId, AgentProvider], mock: bool) -> Callable[[], Awaitable[Rooms]] | None:
+    """How a run finds out what is left of everybody's limit. Asking costs nothing."""
+    if mock:
+        return None
+    return lambda: usage.rooms({a.family for a in providers}, settings.load().budgets)
 
 
 def demo_brief(mode: ArenaMode) -> IdeationBrief:
@@ -125,13 +139,15 @@ def build_foundry(
 ) -> FoundryScheduler:
     if request.mock:
         request = replace(request, size=request.size and "full")  # the script of a demo is a large project
+    request = replace(request, lead=request.lead or settings.load().lead)
     providers = build_providers(mock=request.mock, speed=speed, picks=picks, gate=gate)
     workshop = _Workshop()
-    workshop.session = FoundryScheduler(request, providers, store or Store(), **workshop.tools(), **going_on)
+    workshop.session = FoundryScheduler(request, providers, store or Store(), look=_look(providers, request.mock), **workshop.tools(), **going_on)
     return workshop.session
 
 
-def resume_foundry(run_id: str, *, picks: Callable[[], Sequence[Pick]], mode: ArenaMode | None = None, speed: float = 1.0) -> FoundryScheduler:
+def resume_foundry(run_id: str, *, picks: Callable[[], Sequence[Pick]], mode: ArenaMode | None = None, speed: float = 1.0,
+                   lead: AgentId | None = None) -> FoundryScheduler:  # fmt: skip
     """LookupError messages are for the user. A demo is always gone on with as a demo, so only
     a real build asks who should take part."""
     store = Store()
@@ -143,7 +159,7 @@ def resume_foundry(run_id: str, *, picks: Callable[[], Sequence[Pick]], mode: Ar
     mock = next(run.mock for run in store.list_runs() if run.run_id == run_id)
     providers = build_providers(mock=mock, speed=speed, picks=None if mock else picks())
     workshop = _Workshop()
-    workshop.session = FoundryScheduler.resume(run_id, providers, store, mode=mode, **workshop.tools())
+    workshop.session = FoundryScheduler.resume(run_id, providers, store, mode=mode, lead=lead, look=_look(providers, mock), **workshop.tools())
     return workshop.session
 
 
@@ -173,7 +189,7 @@ class ShipSession:
         await self.debate.run(first_act)
         if self.debate.result is None:
             return
-        going_on = {"run_id": self.debate.run_id, "last_seq": last.seq, "clock_ms": last.timestamp_ms}
+        going_on = {"run_id": self.debate.run_id, "last_seq": last.seq, "clock_ms": last.timestamp_ms, "spent": self.debate.spent}
         self.build = self._make(self.debate.result.blueprint, self.debate.asked_for, **going_on)
         await self.build.run(on_event)
 
@@ -195,19 +211,20 @@ def build_ship(
     auto_ship: bool = False,
     size: Size | None = None,
     timeout: int | None = None,  # seconds for one turn of the build
+    lead: AgentId | None = None,
     mock: bool = False,
     speed: float = 1.0,
     gate: asyncio.Event | None = None,
 ) -> ShipSession:
     """The new repository goes to `out`, or into a folder of its own in `parent`."""
-    debate = build_session(brief, picks=picks, mock=mock, speed=speed, gate=gate)
+    debate = build_session(brief, picks=picks, mock=mock, speed=speed, gate=gate, lead=lead)
 
     def build(blueprint: ChampionBlueprint, rules: Sequence[str], **going_on) -> FoundryScheduler:
         request = BuildRequest(
             entry_kind=PipelineEntryKind.SHIP, title=blueprint.codename, spec=blueprint_spec(blueprint),
             repo=out or free_folder(parent, blueprint.codename), mode=brief.mode, duels=list(duels),
             constraints=[*brief.constraints, *rules], effort=brief.effort, auto_ship=auto_ship, mock=mock,
-            size=size, timeout_seconds=timeout, asked=brief.topic,
+            size=size, timeout_seconds=timeout, asked=brief.topic, lead=lead,
         )  # fmt: skip
         return build_foundry(request, picks=picks, speed=speed, gate=gate, store=debate.store, **going_on)
 
@@ -255,6 +272,10 @@ def describe(event: ArenaEvent) -> str | None:
             return f"  {who}ranks {' > '.join(p['ranking'])}"
         case "champion_crowned":
             return f"  [bold]Champion: {slot} {escape(p['codename'])}[/]  [dim]{escape(p['decided_by'])}[/]"
+        case "limits_read":
+            return f"  [dim]{escape(event.summary)}[/]"
+        case "champion_unmasked" if share := share_line(Spent(**s) for s in p.get("spent", [])):
+            return f"  Share of the work: {share}"
         case "user_directive" | "hard_steer":
             return f"  You: {escape(p['text'])}"
         case "run_error":
@@ -301,7 +322,8 @@ def _describe_build(event: ArenaEvent, who: str) -> str | None:
             return f"  {part} [green]joined[/]  +{p['insertions']} -{p['deletions']}, {p['tests_passed']} tests pass"
         case "build_completed":
             known = [k for k in p["debrief"].get("known_problems", []) if not k["minor"]]
-            return "\n".join([f"  Known problem: {escape(k['text'])}" for k in known]) or None
+            share = share_line(Spent(**s) for s in p["debrief"].get("spent", []))
+            return "\n".join([*(f"  Known problem: {escape(k['text'])}" for k in known), *([f"  Share of the work: {share}"] if share else [])]) or None
         case "node_escalated":
             return f"  {part} [red]needs you[/]: {escape(p['reason'])}"
     return None

@@ -15,14 +15,25 @@ from rich.console import Console
 from rich.table import Column, Table
 
 from . import runtime, settings
-from .contracts import AGENT_NAMES, ArenaMode, BuildSession, IdeationBrief, PipelineEntryKind, Size
+from .contracts import (
+    AGENT_NAMES,
+    FAMILIES,
+    AgentId,
+    ArenaMode,
+    BuildSession,
+    IdeationBrief,
+    PipelineEntryKind,
+    ProviderHealth,
+    Size,
+)
 from .engine.replay import ReplaySession
 from .engine.store import Store, default_runs_dir, export_run
 from .engine.tournament import CrucibleEngine
 from .foundry.scheduler import BuildRequest
-from .providers import registry
+from .providers import registry, usage
 from .providers.catalog import model_label
 from .providers.registry import build_providers, run_doctor, run_write_check
+from .share import Rooms
 
 app = typer.Typer(
     help="Several AIs argue about your question until one idea is left. Type just `crucible` to start.",
@@ -35,6 +46,10 @@ Models = Annotated[
     str | None,
     typer.Option("--models", "-m", help="Who takes part, and only these: claude,gemini or claude=opus,claude=haiku, or `best` for the strongest of each. "
                  "Left out, everyday models work and the strongest are called in for what is hard."),
+]
+Lead = Annotated[
+    Literal["claude", "gpt", "gemini"] | None,
+    typer.Option("--lead", help="Who leads: reads your prompt, draws the plan and hands out the work. Normally the `lead` of the settings, which is claude."),
 ]
 Room = Annotated[ArenaMode, typer.Option(help="Which room to watch it in.")]
 Effort = Annotated[str, typer.Option(help="standard, high or max.")]
@@ -68,13 +83,22 @@ def _words(topic: str | None, file: Path | None) -> str | None:
 
 
 @app.callback()
-def home(ctx: typer.Context) -> None:
+def home(ctx: typer.Context, lead: Lead = None) -> None:
     if ctx.invoked_subcommand:
+        if lead:  # `crucible --lead gpt run ...` means the same as `crucible run ... --lead gpt`
+            ctx.default_map = {ctx.invoked_subcommand: {"lead": lead}}
         return
     if not sys.stdout.isatty():
         typer.echo(ctx.get_help())
         return
-    _window("home")
+    if lead and AgentId(lead) not in registry.installed():
+        typer.echo(f"{AGENT_NAMES[AgentId(lead)]} is not installed, so it cannot lead. `crucible doctor` says how to add it.", err=True)
+        raise typer.Exit(2)
+    _window("home", lead=_lead(lead))
+
+
+def _lead(lead: str | None) -> AgentId | None:
+    return AgentId(lead) if lead else None
 
 
 @app.command()
@@ -86,11 +110,11 @@ def demo(mode: Annotated[ArenaMode, typer.Option(help="Which room.")] = ArenaMod
     _window("demo", mode)
 
 
-def _window(start: str, mode: ArenaMode | None = None) -> None:
+def _window(start: str, mode: ArenaMode | None = None, lead: AgentId | None = None) -> None:
     from .desk import Desk
     from .tui import WarRoomApp
 
-    desk = Desk()
+    desk = Desk(lead)
     WarRoomApp(desk=desk, start=start, mode=mode or desk.settings.mode).run()
 
 
@@ -137,7 +161,7 @@ def doctor(
     """Check which models are installed, signed in and answering."""
     console = Console()
     with console.status("Asking each model for a one-word answer"):
-        report = asyncio.run(run_doctor(build_providers()))
+        report, rooms = asyncio.run(_check_up())
     if write_check:
         able = {h.agent for h in report if h.ok}
         with console.status("Letting each of them change a file in a throwaway folder"):
@@ -145,20 +169,25 @@ def doctor(
         for h in report:
             if w := next((w for w in written if w.agent == h.agent), None):
                 h.ok, h.error, h.fix = w.ok, w.error, w.fix
-    table = Table("Model", "Status", "Time", "Binary", box=None, pad_edge=False)
+    table = Table("Model", "Status", "Time", "Limit left", "Binary", box=None, pad_edge=False)
     for h in report:
         status = "[green]ready[/]" if h.ok else "[red]not ready[/]"
-        table.add_row(AGENT_NAMES[h.agent], status, f"{h.latency_ms / 1000:.1f}s", h.binary_found or "not found")
+        table.add_row(AGENT_NAMES[h.agent], status, f"{h.latency_ms / 1000:.1f}s", str(rooms.get(h.agent, "does not say")), h.binary_found or "not found")
     console.print(table)
     for h in report:
         if not h.ok:
             console.print(f"\n{AGENT_NAMES[h.agent]}: {h.error}", markup=False)
             if h.fix:
                 console.print(f"  Fix: {h.fix}", markup=False)
+    console.print(f"\n{AGENT_NAMES[settings.load().lead.family]} leads. Change that with --lead, or for good in {settings._path()}", soft_wrap=True, highlight=False)
     ready = sum(h.ok for h in report)
     if 0 < ready < len(report):
         console.print("\nThat is enough to start: a missing model simply sits out.")
     raise typer.Exit(0 if ready else 1)
+
+
+async def _check_up() -> tuple[list[ProviderHealth], Rooms]:
+    return await asyncio.gather(run_doctor(build_providers()), usage.rooms(FAMILIES, settings.load().budgets))
 
 
 @app.command()
@@ -173,6 +202,7 @@ def run(
         str | None,
         typer.Option("--models", "-m", help="Who debates: claude,gemini or claude=opus,claude=haiku. One debates itself."),
     ] = None,
+    lead: Lead = None,
     mode: Annotated[ArenaMode, typer.Option(help="Ruleset and staging.")] = ArenaMode.WARROOM,
     effort: Annotated[str, typer.Option(help="standard, high or max.")] = "high",
     no_web: Annotated[bool, typer.Option("--no-web", help="Turn off live web research.")] = False,
@@ -199,14 +229,15 @@ def run(
         if not window:
             typer.echo("Give a topic: crucible run \"your topic\" --headless", err=True)
             raise typer.Exit(2)
-        _window("demo" if mock else "ask", mode)
+        _window("demo" if mock else "ask", mode, _lead(lead))
         return
-    picks = _picks(models, mock)
+    lead = _lead(lead)
+    picks = _picks(models, mock, lead)
     _ask_where(window, mock)
     if mock:
         typer.echo("The demo is scripted: it answers its own question, not yours.", err=True)
         brief = runtime.demo_brief(mode)
-    session = runtime.build_session(brief, picks=picks, mock=mock, speed=speed)
+    session = runtime.build_session(brief, picks=picks, mock=mock, speed=speed, lead=lead)
     if not window:
         _headless(session)
         return
@@ -214,16 +245,19 @@ def run(
     from .desk import Desk
     from .tui import WarRoomApp
 
-    WarRoomApp(session, desk=Desk(), mode=mode).run()
+    WarRoomApp(session, desk=Desk(lead), mode=mode).run()
 
 
-def _picks(models: str | None, mock: bool) -> list[registry.Pick]:
+def _picks(models: str | None, mock: bool, lead: AgentId | None = None) -> list[registry.Pick]:
     """What was asked for, or else everything that is installed."""
     try:
         picks = registry.parse_picks(models) if models else []
     except ValueError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(2) from None
+    if lead and picks and lead not in {p.family for p in picks}:
+        typer.echo(f"{AGENT_NAMES[lead]} can only lead if it takes part. Add it to --models.", err=True)
+        raise typer.Exit(2)
     if mock:
         return picks
     if picks:
@@ -231,7 +265,10 @@ def _picks(models: str | None, mock: bool) -> list[registry.Pick]:
     else:
         chosen = settings.load()
         picks = [registry.Pick(family, chosen.models.get(family), model_label(chosen.models.get(family)))
-                 for family in registry.installed() if family not in chosen.off]
+                 for family in registry.installed() if family not in chosen.off or family == lead]
+        if lead and lead not in {p.family for p in picks}:
+            typer.echo(f"{AGENT_NAMES[lead]} is not installed, so it cannot lead. `crucible doctor` says how to add it.", err=True)
+            raise typer.Exit(2)
         if not picks:
             typer.echo("No model is ready. Type `crucible` and open My models to see how to add one.", err=True)
             raise typer.Exit(1)
@@ -335,6 +372,7 @@ def ship(
     constraint: Rules = None,
     kill: Annotated[list[str] | None, typer.Option("--kill", "-k", help="Forbidden pattern. Repeatable.")] = None,
     models: Models = None,
+    lead: Lead = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
     out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `crucible folder` says.")] = None,
@@ -360,14 +398,15 @@ def ship(
     except ValidationError as e:
         typer.echo(f"{e.errors()[0]['loc'][0]}: {e.errors()[0]['msg']}", err=True)
         raise typer.Exit(2) from None
-    picks = _picks(models, mock)
+    lead = _lead(lead)
+    picks = _picks(models, mock, lead)
     _ask_where(window, mock)
     if mock:
         typer.echo("The demo is scripted: it answers its own question, not yours.", err=True)
         brief = runtime.demo_brief(mode)
     _play(
         runtime.build_ship(brief, out=out, parent=settings.folder(), picks=picks, duels=duel or [], auto_ship=auto_ship,
-                           size=_size(size), timeout=build_timeout, mock=mock, speed=speed if window else 0 if mock else 1),
+                           size=_size(size), timeout=build_timeout, lead=lead, mock=mock, speed=speed if window else 0 if mock else 1),
         window,
     )  # fmt: skip
 
@@ -379,6 +418,7 @@ def build(
     auto_ship: Yes = False,
     constraint: Rules = None,
     models: Models = None,
+    lead: Lead = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
     out: Annotated[Path | None, typer.Option(help="Folder of the new project. Normally one of its own where `crucible folder` says.")] = None,
@@ -399,7 +439,7 @@ def build(
     _build(
         BuildRequest(entry_kind=PipelineEntryKind.BUILD, title=title, spec=text, mode=mode, effort=effort, mock=mock, timeout_seconds=timeout,
                      repo=(out or runtime.free_folder(settings.folder(), title)).resolve(), duels=duel or [], constraints=constraint or [],
-                     size=_size(size), council=True),
+                     size=_size(size), council=True, lead=_lead(lead)),
         models, headless, speed, auto_ship,
     )  # fmt: skip
 
@@ -411,6 +451,7 @@ def feat(
     branch: Annotated[str | None, typer.Option(help="Name of the new branch. Normally crucible/<name>.")] = None,
     constraint: Rules = None,
     models: Models = None,
+    lead: Lead = None,
     mode: Room = ArenaMode.WARROOM,
     duel: Duels = None,
     effort: Effort = "high",
@@ -427,7 +468,7 @@ def feat(
     _ask_where(sys.stdout.isatty() and not headless, mock)
     _build(
         BuildRequest(entry_kind=PipelineEntryKind.FEAT, title=runtime.title_of(feature), spec=feature, repo=repo.resolve(), new=False, branch=branch,
-                     mode=mode, effort=effort, mock=mock, timeout_seconds=timeout, duels=duel or [], constraints=constraint or []),
+                     mode=mode, effort=effort, mock=mock, timeout_seconds=timeout, duels=duel or [], constraints=constraint or [], lead=_lead(lead)),
         models, headless, speed, auto_ship,
     )  # fmt: skip
 
@@ -436,15 +477,16 @@ def feat(
 def resume(
     run_id: RunId = "latest",
     models: Models = None,
+    lead: Lead = None,
     mode: Annotated[ArenaMode | None, typer.Option(help="Watch it in another room.")] = None,
     headless: Headless = False,
     mock: Annotated[bool, typer.Option("--mock", help="Not needed: a demo is always gone on with as a demo.")] = False,
     speed: Speed = 1.0,
 ) -> None:
     """Go on with a build that was stopped, or try again what it could not finish."""
-    window = sys.stdout.isatty() and not headless
+    window, lead = sys.stdout.isatty() and not headless, _lead(lead)
     try:
-        session = runtime.resume_foundry(run_id, picks=lambda: _picks(models, False), mode=mode, speed=speed if window else 0)
+        session = runtime.resume_foundry(run_id, picks=lambda: _picks(models, False, lead), lead=lead, mode=mode, speed=speed if window else 0)
     except LookupError as e:
         typer.echo(f"{e} See `crucible history`.", err=True)
         raise typer.Exit(1) from None
@@ -472,7 +514,7 @@ def _file(words: str) -> Path | None:
 def _build(request: BuildRequest, models: str | None, headless: bool, speed: float, yes: bool = False) -> None:
     window = sys.stdout.isatty() and not headless
     request = replace(request, auto_ship=yes or not window)  # typed without a window, the command itself is the yes
-    _play(runtime.build_foundry(request, picks=_picks(models, request.mock), speed=speed if window else 0 if request.mock else 1), window)
+    _play(runtime.build_foundry(request, picks=_picks(models, request.mock, request.lead), speed=speed if window else 0 if request.mock else 1), window)
 
 
 def _play(session: BuildSession, window: bool) -> None:

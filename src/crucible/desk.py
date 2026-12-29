@@ -32,8 +32,10 @@ from .settings import Settings
 
 
 class Desk:
-    def __init__(self) -> None:
+    def __init__(self, lead: AgentId | None = None) -> None:
+        """`lead` counts for as long as this desk does; the settings keep theirs."""
         self.settings: Settings = settings.load()
+        self.lead = lead
 
     def save(self) -> None:
         settings.save(self.settings)
@@ -64,8 +66,8 @@ class Desk:
     def start(self, brief: IdeationBrief, picks: Sequence[Pick], build: bool = False, size: Size | None = None) -> RunSession:
         picks = self.cast(picks)
         if build:
-            return runtime.build_ship(brief, parent=self.builds(), picks=picks, size=size)
-        return runtime.build_session(brief, picks=picks)
+            return runtime.build_ship(brief, parent=self.builds(), picks=picks, size=size, lead=self.lead)
+        return runtime.build_session(brief, picks=picks, lead=self.lead)
 
     def demo(self, mode: ArenaMode, gate: asyncio.Event) -> RunSession:
         away = Path(tempfile.mkdtemp(prefix="crucible-demo-"))  # nobody keeps a demo
@@ -111,7 +113,7 @@ class Desk:
         title = runtime.title_of(spec)
         repo = Path(folder) if folder else runtime.free_folder(self.builds(), title)
         request = BuildRequest(entry_kind=kind, title=title, spec=spec, repo=repo, new=not folder, mode=mode, effort=effort,
-                               size=size, council=not (folder or debated), asked=asked)  # fmt: skip
+                               size=size, council=not (folder or debated), asked=asked, lead=self.lead)  # fmt: skip
         return runtime.build_foundry(request, picks=self.cast(picks))
 
     def build_champion(self, blueprint: ChampionBlueprint, mode: ArenaMode, demo: bool = False, asked: str = "") -> BuildSession:
@@ -139,7 +141,7 @@ class Desk:
             store.close()
 
     def resume(self, run_id: str) -> BuildSession:
-        return runtime.resume_foundry(run_id, picks=self.line_up)
+        return runtime.resume_foundry(run_id, picks=self.line_up, lead=self.lead)
 
     async def explain(self, run_id: str) -> ChampionBlueprint:
         """The winner of an old debate in plain words, kept from then on. RuntimeError if nobody could."""

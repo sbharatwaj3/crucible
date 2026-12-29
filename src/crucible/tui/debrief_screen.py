@@ -11,6 +11,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Markdown
 
 from crucible.contracts import AgentVisualState, PipelineEntryKind
+from crucible.share import share_line
 
 from .arena_canvas import BOLD, Canvas, CanvasView, mix
 from .build_state import plain, tests
@@ -187,7 +188,7 @@ class DebriefScreen(Animated):
             out += ["## Your rules", "\n".join(f"- {r}" for r in d.directives_honored)]
         if d.spent and not self.build.mock:
             rows = "\n".join(f"| {NAMES[u.agent]} {_cell(u.model)} | {u.ms / 60_000:.0f} | {(u.fresh + u.written) // 1000:,}k | {u.cached // 1000:,}k |" for u in sorted(d.spent, key=lambda u: -u.ms))
-            out += ["## What it used", f"| Model | Minutes of work | New tokens | Tokens read again |\n| --- | --- | --- | --- |\n{rows}"]
+            out += ["## What it used", f"Share of the work: {share_line(d.spent)}", f"| Model | Minutes of work | New tokens | Tokens read again |\n| --- | --- | --- | --- |\n{rows}"]
         if d.commits:
             out += ["## Commits", "\n".join(f"- `{line.partition(' ')[0]}` {line.partition(' ')[2]}" for line in d.commits)]
         return "\n\n".join(out)

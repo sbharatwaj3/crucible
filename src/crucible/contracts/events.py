@@ -11,6 +11,7 @@ run_started       {run_id, topic, mode, mock: bool, agents: [agent...], brief: {
                    models: {agent: "Opus 5.6"}}   (missing in recordings from before versions were shown)
 model_reported    {model}               agent; the exact version, once its CLI has said it
 model_usage       {model, ms, fresh, cached, written}   agent; tokens of one finished turn, as its CLI counts them
+limits_read       {lead, left: {family: 0..1}, counted: [family..]}   what each has left; counted = by us, against a budget
 brief_read        {ask, audience, must: [..], avoid: [..], unclear: [..]}   agent=who read it; for the viewer only
 round_started     {index: 1..5 (cross_exam is 3), title, restart: bool}
 rule_triggered    {}                    rule set; summary = short text for the chip
@@ -30,14 +31,14 @@ vote_cast         {ranking: [slot, ...] best first, scores: {slot: {axis: int}},
 champion_crowned  {codename, tally: {slot: points}, decided_by}            target_slot
 champion_unmasked {blueprint: {...ChampionBlueprint}, authors: {slot: agent}, tally: {slot: points},
                    graveyard: [{slot, codename, author, reason}], export_dir,
-                   saving_attack_id: str | None}   agent=origin
+                   saving_attack_id: str | None, spent: [{...Spent}]}   agent=origin
 user_directive    {id, text, hard_steer}
 hard_steer        {id, text}
 run_error         {fatal: bool}         summary = what happened and what to do; agent if one failed
 run_completed     {export_dir, duration_ms}
 
 In the synthesis round `agent` is null on agent_stream_chunk and web_search: the writer is usually the
-champion's author, so naming it would unmask the champion early.
+champion's author, so naming it would unmask the champion early. Its model_usage waits until the masks are off.
 
 The second act (every one of these about a part carries `node_id`):
 
@@ -82,6 +83,7 @@ EventType = Literal[
     "run_started",
     "model_reported",
     "model_usage",
+    "limits_read",
     "brief_read",
     "round_started",
     "rule_triggered",

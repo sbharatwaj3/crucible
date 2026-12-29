@@ -216,6 +216,7 @@ async def run_streaming(
     on_line: Callable[[str], Awaitable[None]],
     finished: Callable[[], bool] = lambda: False,
     keep: int = STDERR_TAIL,
+    serves: bool = False,
 ) -> ProcessResult:
     """Run `cmd`, feed `stdin`, hand each stdout line to `on_line`. Kills the tree on any way out. A child that has
     `finished` its answer and does not end is ended, and counts as one that ended well."""
@@ -235,7 +236,8 @@ async def run_streaming(
         try:
             proc.stdin.write(stdin.encode("utf-8", errors="replace"))
             await proc.stdin.drain()
-            proc.stdin.close()
+            if not serves:  # it would take the end of its input for a goodbye
+                proc.stdin.close()
         except OSError:
             pass  # the child quit early; its exit status says why
 
@@ -273,7 +275,7 @@ async def run_streaming(
                 else:
                     await asyncio.wait([pipes], timeout=0.05)
                 said_all = (said_all or time.monotonic()) if finished() else None
-                if said_all and time.monotonic() - said_all > LINGER:
+                if said_all and time.monotonic() - said_all > (0 if serves else LINGER):
                     kill_tree()
                     break
             else:

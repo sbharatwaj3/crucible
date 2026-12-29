@@ -38,6 +38,8 @@ def sentence(e: ArenaEvent) -> str | None:
             return f"Written by {NAMES[e.agent]}" if e.agent else None
         case "user_directive":
             return f"You asked{' (now)' if p['hard_steer'] else ''}: {p['text']}"
+        case "limits_read":
+            return e.summary
         case "run_error":
             return f"Problem: {e.summary}"
         case "run_completed":

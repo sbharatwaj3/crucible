@@ -10,6 +10,7 @@ from crucible.contracts import (
     AgentProvider,
     ArenaEvent,
     ChampionBlueprint,
+    EventCallback,
     IdeationBrief,
     PlainSummary,
     PromptCompiler,
@@ -27,8 +28,10 @@ async def explain(
     directives: list[UserDirective],
     blueprint: ChampionBlueprint,
     writer: AgentId | None = None,
+    on_event: EventCallback | None = None,
 ) -> PlainSummary | None:
-    """None if nobody could. Whoever wrote the plan is asked last: its author is the worst judge of what is clear."""
+    """None if nobody could. The first of `providers` is asked first, whoever wrote the plan last: its author is the
+    worst judge of what is clear."""
 
     async def ignore(_event: ArenaEvent) -> None: ...
 
@@ -36,7 +39,7 @@ async def explain(
         try:
             return await providers[agent].invoke_structured(
                 prompt=compiler.explain(brief, directives, blueprint), response_model=PlainSummary, web_research=False,
-                effort="standard", timeout_seconds=SECONDS, on_event=ignore,
+                effort="standard", timeout_seconds=SECONDS, on_event=on_event or ignore,
             )  # fmt: skip
         except Exception as error:  # the plan itself is there either way
             log.warning("the plan could not be explained: %s", error)

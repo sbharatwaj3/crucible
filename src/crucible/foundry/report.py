@@ -17,6 +17,7 @@ from crucible.contracts import (
     ProviderQuotaState,
 )
 from crucible.engine.exports import MOCK_NOTICE, _bullets, _cell, _line
+from crucible.share import share_line, shares
 
 from .checkpoints import Build
 
@@ -181,11 +182,12 @@ def _usage(result: BuildDebrief) -> list[str]:
     if not result.spent:
         return []
     rows = ["| Model | Turns | Minutes | Tokens read | Read again | Tokens written |", "| --- | --- | --- | --- | --- | --- |"]
+    share = f"Share of the work: {share_line(result.spent)}\n\n" if shares(result.spent) else ""
     rows += [
         f"| {AGENT_NAMES[s.agent]} {_cell(s.model)} | {s.turns} | {s.ms / 60_000:.0f} | {s.fresh:,} | {s.cached:,} | {s.written:,} |"
         for s in sorted(result.spent, key=lambda s: -s.ms)
     ]
-    return ["## What it used\n\n" + "\n".join(rows) + "\n\nA turn that was cut off counts with its time only."]
+    return ["## What it used\n\n" + share + "\n".join(rows) + "\n\nA turn that was cut off counts with its time only."]
 
 
 def _caught(build: Build) -> list[str]:

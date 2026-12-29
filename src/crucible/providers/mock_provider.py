@@ -235,6 +235,13 @@ class MockProvider:
 
         async for event_type, fields in self._paced(kind, steps, rng):
             await on_event(ArenaEvent(timestamp_ms=0, event_type=event_type, agent=self.agent_id, **fields))
+        await self._bill(kind, on_event)
+
+    async def _bill(self, kind: str, on_event: EventCallback) -> None:
+        """What a real one would report. The minutes are the script's, tokens it has none."""
+        ms = round(_DURATION[kind] * _PACE[self.part][0] * 1000)
+        await on_event(ArenaEvent(timestamp_ms=0, event_type="model_usage", agent=self.agent_id,
+                                  payload={"model": self.model_label, "ms": ms, "fresh": 0, "cached": 0, "written": 0}))
 
     async def _paced(self, kind: str, steps: list, rng: random.Random) -> AsyncIterator:
         """The steps of a turn, each when its moment has come."""
@@ -311,6 +318,7 @@ class MockProvider:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8", newline="\n")
             await on_event(ArenaEvent(timestamp_ms=0, event_type=event_type, agent=self.agent_id, **fields))
+        await self._bill(kind, on_event)
         result.files_touched = list(files)
         result.duration_ms = max(1, round((asyncio.get_running_loop().time() - started) * 1000))
         return result

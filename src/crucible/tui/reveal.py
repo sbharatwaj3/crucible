@@ -10,7 +10,8 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.content import Content
 from textual.widgets import Button, Markdown
 
-from crucible.contracts import AgentId, ChampionBlueprint
+from crucible.contracts import AgentId, ChampionBlueprint, Spent
+from crucible.share import share_line
 
 from .arena_canvas import BOLD, Canvas, CanvasView
 from .lettering import SMALL, draw_banner, name_plate
@@ -176,7 +177,8 @@ class RevealScreen(Animated):
             end = "won" if concept.slot == self.state.champion else "lost the vote" if concept.alive else "given up"
             name = concept.codename.replace("|", "\\|")
             rows.append(f"| {name} | {author} | {end} |")
-        return "\n".join(rows)
+        share = share_line(Spent(**s) for s in self.state.unmasked.get("spent", []))  # older recordings have none
+        return "\n".join([*rows, *(["", f"Share of the work: {share}"] if share else [])])
 
     # --- time ------------------------------------------------------------------------------------
 

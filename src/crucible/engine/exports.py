@@ -19,8 +19,10 @@ from crucible.contracts import (
     ConceptPitch,
     IdeationBrief,
     RankedBallot,
+    Spent,
     UserDirective,
 )
+from crucible.share import share_line, shares
 
 from .scoring import Tally, killing_attack, ranking
 
@@ -46,6 +48,8 @@ class RunResult(BaseModel):
     written_by: AgentId | None  # who wrote the blueprint; None when it was assembled from the pitch
     blueprint: ChampionBlueprint
     export_dir: str = ""
+    spent: list[Spent] = []  # what each model used; empty in older runs
+    stand_ins: list[str] = []
 
     def concept(self, slot: str) -> ConceptPitch:
         return next(c for c in self.concepts if c.slot_id == slot)
@@ -187,6 +191,8 @@ def _metadata(result: RunResult) -> str:
             f"Debaters: {', '.join(_versioned(a, result) for a in result.agents)}",
             f"Idea by {_name(result.blueprint.origin_agent)}, blueprint by "
             + (_name(result.written_by) if result.written_by else "the engine"),
+            *([f"Share of the work: {share_line(result.spent)}"] if shares(result.spent) else []),
+            *(f"At a limit: {words}" for words in result.stand_ins),
             f"Started {result.started_at}, took {seconds // 60} min {seconds % 60} s",
             f"Run id: {result.run_id}",
         ]

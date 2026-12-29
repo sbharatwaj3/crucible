@@ -79,6 +79,15 @@ Checked 2026-12-25.
 
 The highest effort in agy's ids is `xhigh`; there is no `max`.
 
+## What is left of the limits
+
+All three say it without calling a model, in about two seconds (verified 2026-12-29). `providers/usage.py` reads them.
+
+- Claude: `claude -p "/usage" --output-format json` answers in words: `Current session: 26% used`, `Current week (all models): 83% used`.
+  In Git Bash the slash is turned into a path and becomes a real, paid question; from Python it is not.
+- Gemini: `agy usage --json`, `command.data.groups[].buckets[].remaining_fraction`.
+- GPT: `codex app-server` over stdin, `initialize`, `initialized`, `account/rateLimits/read`. It quits when its input is closed, before it has answered.
+
 ## Write-mode flags
 
 Checked 2026-12-25 with live turns in throwaway repositories outside `%TEMP%`, each told to write inside, write
